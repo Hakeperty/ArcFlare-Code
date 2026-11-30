@@ -73,6 +73,18 @@ test("engine install on Windows without NVIDIA: Vulkan, or CPU on request", () =
   assert.strictEqual(pick({ platform: "win32", arch: "x64", gpu: { vulkan: true }, want: "cpu" })[1], "llama-b11533-bin-win-cpu-x64.zip");
 });
 
+test("engine install reads GitHub's asset digest so the binary is verified, not just any download", () => {
+  // Present and well-formed: the hex is handed to download() as the expected sha256.
+  assert.strictEqual(ei.assetDigest({ digest: "sha256:" + "a".repeat(64) }), "a".repeat(64));
+  assert.strictEqual(ei.assetDigest({ digest: "SHA256:" + "AB".repeat(32) }), "AB".repeat(32));
+  // Absent (older assets) or malformed: no check, rather than a broken install.
+  assert.strictEqual(ei.assetDigest({ size: 1 }), undefined);
+  assert.strictEqual(ei.assetDigest({ digest: null }), undefined);
+  assert.strictEqual(ei.assetDigest({ digest: "sha512:" + "a".repeat(64) }), undefined);
+  assert.strictEqual(ei.assetDigest({ digest: "sha256:nothex" }), undefined);
+  assert.strictEqual(ei.assetDigest(undefined), undefined);
+});
+
 test("engine install refuses a platform with no prebuilt build", () => {
   assert.throws(() => ei.pickAssets(ASSETS, { platform: "freebsd", arch: "x64" }), /build it from source/);
 });
