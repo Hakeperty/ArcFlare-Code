@@ -845,3 +845,15 @@ test("Hugging Face's own cache (HF_HUB_CACHE, HF_HOME) is searched for models", 
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("serve --port with a non-port value is refused before anything starts", () => {
+  const { spawnSync } = require("child_process");
+  const home = tmpdir("serve-port");
+  for (const bad of [["--port", "abc"], ["--port"], ["--port", "99999"], ["--port", "0"]]) {
+    const r = spawnSync(process.execPath, [path.join(__dirname, "..", "bin", "arcflare.js"), "serve", ...bad],
+      { encoding: "utf8", env: { ...process.env, ARCFLARE_HOME: home }, timeout: 20000 });
+    assert.strictEqual(r.status, 1, bad.join(" "));
+    assert.match(r.stdout + r.stderr, /not a port/, bad.join(" "));
+  }
+  fs.rmSync(home, { recursive: true, force: true });
+});

@@ -2088,6 +2088,7 @@ async function main() {
     case "serve": {
       const i = argv.indexOf("--port");
       const port = i >= 0 ? Number(argv[i + 1]) : portFor(cfg);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) die(`not a port: "${argv[i + 1] ?? ""}"`);
       await ensureServer(cfg, { port, restart: argv.includes("--restart") });
       console.log(`  ${c.dim("OpenAI endpoint:")} http://127.0.0.1:${port}/v1`);
       return;
