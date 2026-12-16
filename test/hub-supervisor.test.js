@@ -627,3 +627,27 @@ test("a stopped agent whose turn ignores abort cannot be restarted until that tu
   await sup.wake(id, "again");
   await sup.stopAll();
 });
+
+test("a full disk while the queue advances does not end the hub with an unhandled rejection", async () => {
+  const dir = fs.mkdtempSync(path.join(TMP, "hub-"));
+  let release = null;
+  const makeAgent = () => ({
+    busy: false, conversation: () => [], loadConversation() {}, abort() { if (release) release(); },
+    async send(t) { if (t === "slow") await new Promise((r) => { release = r; }); return { ok: true, content: "ok" }; },
+  });
+  const sup = new Supervisor({ dir, roots: [ROOT], backend, makeAgent });
+  const { id } = sup.create({ name: "q", cwd: PROJ });
+  await sup.wake(id, "slow");
+  await sup.enqueue(id, "next");
+  sup.dir = path.join(dir, "agents.json", "gone");        // saving now fails (ENOTDIR), as on a full or broken disk
+  sup.file = path.join(sup.dir, "agents.json");
+  const lost = [];
+  const on = (e) => lost.push(e);
+  process.on("unhandledRejection", on);
+  try {
+    release();
+    await new Promise((r) => setTimeout(r, 100));
+  } finally { process.off("unhandledRejection", on); }
+  assert.deepStrictEqual(lost.map((e) => e.code), []);
+  await sup.stopAll();
+});
