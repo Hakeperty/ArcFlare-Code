@@ -741,3 +741,16 @@ test("read_file and edit_file refuse files too big to load, and devices that nev
   }
   fs.rmSync(d, { recursive: true, force: true });
 });
+
+test("grep skips a named pipe in the folder instead of hanging on it", { skip: process.platform === "win32" }, async () => {
+  const d = tmpdir("fifo");
+  require("child_process").execFileSync("mkfifo", [path.join(d, "pipe")]);
+  fs.writeFileSync(path.join(d, "a.txt"), "needle here\n");
+  const run = tools.makeExecutor({ cwd: d });
+  const out = await Promise.race([
+    run("grep", { pattern: "needle" }),
+    new Promise((r) => setTimeout(() => r("TIMEOUT"), 3000)),
+  ]);
+  assert.match(out, /a\.txt:1/);
+  fs.rmSync(d, { recursive: true, force: true });
+});
