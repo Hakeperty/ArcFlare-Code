@@ -1252,7 +1252,8 @@ async function genCommand(cfg, argv) {
     }
     // Refuse a bad request before a first-use install that downloads gigabytes.
     try {
-      gen.checkVideo({ model: m.id, prompt, image, size: flag(rest, "--size"), frames: flag(rest, "--frames"), steps: flag(rest, "--steps") });
+      gen.checkVideo({ model: m.id, prompt, image, size: flag(rest, "--size"), frames: flag(rest, "--frames"), steps: flag(rest, "--steps"),
+        fps: flag(rest, "--fps"), guidance: flag(rest, "--guidance"), seed: flag(rest, "--seed") });
     } catch (e) { die(e.message); }
     if (m.licenseWarning) console.log(`  ${c.red("!")} ${c.dim(`${m.label}: ${m.licenseWarning} (${m.license})`)}`);
     await ensureInstalled(cfg, m, rest);

@@ -446,3 +446,11 @@ test("gen video refuses a bad request before it offers to install anything", () 
   assert.doesNotMatch(bad.stdout + bad.stderr, /not installed|First use/);
   assert.match(run().stdout + run().stderr, /give a prompt/);
 });
+
+test("a seed, fps or guidance that is not a number is refused instead of reaching Python as null", async () => {
+  await assert.rejects(gen.video({}, { prompt: "x", seed: "abc" }), /--seed is a whole number/);
+  await assert.rejects(gen.video({}, { prompt: "x", seed: "1.5" }), /--seed/);
+  await assert.rejects(gen.video({}, { prompt: "x", fps: "-5" }), /--fps/);
+  await assert.rejects(gen.video({}, { prompt: "x", fps: "abc" }), /--fps/);
+  await assert.rejects(gen.video({}, { prompt: "x", guidance: "abc" }), /--guidance/);
+});
