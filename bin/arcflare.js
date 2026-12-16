@@ -1208,6 +1208,9 @@ async function genCommand(cfg, argv) {
     const model = flag(rest, "--model") || flag(rest, "-m") || cfg.genModel || gen.DEFAULT_MODEL;
     const m = gen.byId(model);
     if (!m) die(`unknown model "${model}". Known: ${gen.MODELS.map((x) => x.id).join(", ")}`);
+    try {
+      gen.checkGenerate({ model: m.id, image, prompt, texture: rest.includes("--texture"), seed: flag(rest, "--seed") });
+    } catch (e) { die(e.message); }
     if (!gen.weightsPresent(m)) {
       console.log(`  ${c.dim(`${m.label} weights are not downloaded yet — the first run fetches them from ${m.hf}`)}`);
     }
@@ -1313,6 +1316,11 @@ async function genCommand(cfg, argv) {
     if (!named && m.id !== (cfg.ttsModel || gen.DEFAULT_TTS)) {
       console.log(`  ${c.dim(`using ${m.label} — it ${ref && describe ? "clones and restyles a voice" : ref ? "copies a voice from a clip" : "designs a voice from a description"}`)}`);
     }
+    // Refuse a bad request before a first-use install that downloads gigabytes.
+    try {
+      gen.checkSpeak({ model: m.id, text, ref, refText: flag(rest, "--ref-text") || saved.refText, instruct: describe,
+        voice: flag(rest, "--voice"), seed: flag(rest, "--seed") });
+    } catch (e) { die(e.message); }
     if (m.nonCommercial) console.log(`  ${c.red("!")} ${c.dim(`${m.label}'s weights are licensed for non-commercial use only (${m.license})`)}`);
     await ensureInstalled(cfg, m, rest);
     if (!gen.weightsPresent(m)) {

@@ -447,6 +447,31 @@ test("gen video refuses a bad request before it offers to install anything", () 
   assert.match(run().stdout + run().stderr, /give a prompt/);
 });
 
+const runGen = (sub, ...a) => {
+  const r = spawnSync(process.execPath, [path.join(__dirname, "..", "bin", "arcflare.js"), "gen", sub, ...a, "--no-install"],
+    { encoding: "utf8", env: { ...process.env, NO_COLOR: "1", ARCFLARE_HOME: fs.mkdtempSync(path.join(os.tmpdir(), "af-gen-cli-")) } });
+  return r.stdout + r.stderr;
+};
+
+test("gen 3d refuses a bad seed or a missing image before looking at the install", () => {
+  const img = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "af-img-")), "a.png");
+  fs.writeFileSync(img, "x");
+  const bad = runGen("3d", img, "--seed", "abc");
+  assert.match(bad, /--seed is a whole number/);
+  assert.doesNotMatch(bad, /Python|not installed/);
+  assert.match(runGen("3d"), /give an image/);
+});
+
+test("gen tts refuses a bad seed or over-long text before it offers to install anything", () => {
+  const bad = runGen("tts", "hello", "--seed", "abc");
+  assert.match(bad, /--seed is a whole number/);
+  assert.doesNotMatch(bad, /not installed|First use/);
+  const long = runGen("tts", "x".repeat(6000));
+  assert.match(long, /characters at a time/);
+  assert.doesNotMatch(long, /not installed|First use/);
+  assert.match(runGen("tts"), /give the text to speak/);
+});
+
 test("a seed, fps or guidance that is not a number is refused instead of reaching Python as null", async () => {
   await assert.rejects(gen.video({}, { prompt: "x", seed: "abc" }), /--seed is a whole number/);
   await assert.rejects(gen.video({}, { prompt: "x", seed: "1.5" }), /--seed/);
