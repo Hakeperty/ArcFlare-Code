@@ -454,3 +454,17 @@ test("a seed, fps or guidance that is not a number is refused instead of reachin
   await assert.rejects(gen.video({}, { prompt: "x", fps: "abc" }), /--fps/);
   await assert.rejects(gen.video({}, { prompt: "x", guidance: "abc" }), /--guidance/);
 });
+
+test("a job whose signal is already aborted never starts a worker", async () => {
+  const marker = path.join(process.env.ARCFLARE_HOME, "pre-aborted-ran");
+  const worker = fakeWorker(`require("fs").writeFileSync(${JSON.stringify(marker)}, "1"); emit({ event: "done" });`);
+  const ac = new AbortController();
+  ac.abort();
+  await assert.rejects(gen.runWorker(process.execPath, {}, { worker, signal: ac.signal }), /cancelled/);
+  const { ResidentWorker } = require("../lib/gen/resident");
+  const w = new ResidentWorker(process.execPath, process.env, { worker });
+  await assert.rejects(w.run({}, { signal: ac.signal }), /cancelled/);
+  assert.strictEqual(w.child, null, "no process was spawned");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!fs.existsSync(marker), "the worker never ran");
+});
