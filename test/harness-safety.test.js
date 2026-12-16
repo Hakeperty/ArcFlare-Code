@@ -53,3 +53,38 @@ test("the backup keeps the user's original through repeated runs", () => {
   assert.strictEqual(fs.readFileSync(f + ".arcflare-bak", "utf8"), 'model = "mine"\n');
   fs.rmSync(d, { recursive: true, force: true });
 });
+
+test("a failed write leaves the existing config whole", () => {
+  const d = tmpdir("atomic");
+  const f = path.join(d, "config.toml");
+  const mine = 'model = "mine"\n' + "# keep\n".repeat(100);
+  fs.writeFileSync(f, mine);
+  const cx = Object.create(harness.byId("codex"));
+  cx.configFile = () => f;
+  const real = fs.writeFileSync;
+  // Disk full: half the bytes land, then the write fails.
+  fs.writeFileSync = (p, data, ...rest) => {
+    real(p, String(data).slice(0, 10), ...rest);
+    throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+  };
+  try { assert.throws(() => cx.configure({ port: 1, ctx: 8192, model: MODEL }), /ENOSPC/); }
+  finally { fs.writeFileSync = real; }
+  assert.strictEqual(fs.readFileSync(f, "utf8"), mine);
+  assert.deepStrictEqual(fs.readdirSync(d).filter((n) => n.includes("tmp")), [], "no temp file left behind");
+  fs.rmSync(d, { recursive: true, force: true });
+});
+
+test("writing a config keeps its mode and writes through a symlink", { skip: process.platform === "win32" }, () => {
+  const d = tmpdir("mode");
+  const real = path.join(d, "real.json");
+  const link = path.join(d, "opencode.json");
+  fs.writeFileSync(real, "{}", { mode: 0o600 });
+  fs.symlinkSync(real, link);
+  const oc = Object.create(harness.byId("opencode"));
+  oc.configFile = () => link;
+  assert.ok(oc.configure({ port: 1, ctx: 8192, model: MODEL }).ok);
+  assert.ok(fs.lstatSync(link).isSymbolicLink(), "the symlink must stay a symlink");
+  assert.strictEqual(fs.statSync(real).mode & 0o777, 0o600);
+  assert.ok(JSON.parse(fs.readFileSync(real, "utf8")).provider.arcflare);
+  fs.rmSync(d, { recursive: true, force: true });
+});
