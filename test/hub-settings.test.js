@@ -159,3 +159,10 @@ test("the agent's voice on calls: only an installed speech model that needs no c
   assert.deepStrictEqual(s.phone().voice, { model: "kokoro", voice: "am_michael" });
   assert.strictEqual(s.setPhone({ voice: null }).voice, null, "back to the phone's own voice");
 });
+
+test("phone hours must be text: a one-item list is not stored as a time", () => {
+  const s = new HubSettings({ dir: tmp() });
+  assert.throws(() => s.setPhone({ from: ["07:00"] }), /HH:MM/);
+  assert.throws(() => s.setPhone({ until: ["22:00"] }), /HH:MM/);
+  assert.strictEqual(s.phone().from, "07:00");
+});
