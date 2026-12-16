@@ -6,6 +6,7 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { spawnSync } = require("child_process");
 const harness = require("../lib/harness");
 
 const tmpdir = (n) => fs.mkdtempSync(path.join(os.tmpdir(), "arcflare-" + n + "-"));
@@ -158,5 +159,47 @@ test("an empty or whitespace-only mcp.json counts as empty, not as unreadable", 
     assert.strictEqual(r.status, 0, r.stderr + r.stdout);
     assert.ok(JSON.parse(fs.readFileSync(f, "utf8")).mcpServers.arcflare);
   }
+  fs.rmSync(d, { recursive: true, force: true });
+});
+
+test("the store menu prints why a server could not be removed instead of crashing", { skip: process.platform === "win32" || spawnSync("python3", ["-V"]).error ? "needs python3 and a pty" : false }, () => {
+  const store = require("../lib/store");
+  const d = tmpdir("menu-rm");
+  const home = path.join(d, ".arcflare");
+  store.addMcp(store.bundled().mcp.find((m) => m.id === "memory"), { home });
+  // The disk fills up just as mcp.json is replaced.
+  const preload = path.join(d, "fail.js");
+  fs.writeFileSync(preload, 'const fs=require("fs"),r=fs.renameSync;fs.renameSync=(a,b)=>{if(String(b).endsWith("mcp.json"))throw new Error("ENOSPC: no space left on device");return r(a,b);};');
+  const drive = path.join(d, "drive.py");
+  fs.writeFileSync(drive, String.raw`import os, pty, sys, time, select, json
+env = dict(os.environ)
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvpe(sys.argv[1], sys.argv[1:], env)
+out = b""
+def pump(t):
+    global out
+    end = time.time() + t
+    while time.time() < end:
+        r, _, _ = select.select([fd], [], [], 0.1)
+        if r:
+            try: d = os.read(fd, 65536)
+            except OSError: return
+            if not d: return
+            out += d
+pump(2.5)
+for k in [b"\x1b[B", b"\r"] + [b"\x1b[B"]*5 + [b"\r", b"\x1b[B", b"\r"]:
+    os.write(fd, k); pump(0.8)
+for k in [b"\x1b", b"\x1b", b"\x1b"]:
+    os.write(fd, k); pump(0.8)
+try: os.kill(pid, 15)
+except OSError: pass
+sys.stdout.write(out.decode("utf8", "replace"))
+`);
+  const r = spawnSync("python3", [drive, process.execPath, path.join(__dirname, "..", "bin", "arcflare.js"), "store"],
+    { env: { ...process.env, HOME: d, USERPROFILE: d, ARCFLARE_HOME: home, NO_COLOR: "1", NODE_OPTIONS: "--require " + preload }, encoding: "utf8", timeout: 60000 });
+  assert.match(r.stdout, /ENOSPC: no space left on device/);
+  assert.doesNotMatch(r.stdout, /\n\s+at .*store\.js/, "no stack trace");
+  assert.ok(JSON.parse(fs.readFileSync(path.join(home, "mcp.json"), "utf8")).mcpServers.memory, "the server is still listed");
   fs.rmSync(d, { recursive: true, force: true });
 });

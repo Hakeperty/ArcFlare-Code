@@ -1886,7 +1886,11 @@ async function storeCommand(cfg, argv) {
             if (m.argument.required && !extra.length) { console.log(`  ${c.dim("cancelled: it needs " + m.argument.name)}`); continue; }
           }
           await addMcp(id, extra);
-        } else if (act === "rm") console.log(store.removeMcp(id) ? `  ${c.green(ui.sym.ok)} removed ${id}` : `  ${c.dim("not removed")}`);
+        } else if (act === "rm") {
+          let removed;
+          try { removed = store.removeMcp(id); } catch (e) { console.log(`  ${c.red(ui.sym.fail)} ${e.message}`); continue; }
+          console.log(removed ? `  ${c.green(ui.sym.ok)} removed ${id}` : `  ${c.dim("not removed")}`);
+        }
       }
     }
   }
