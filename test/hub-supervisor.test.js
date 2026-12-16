@@ -643,11 +643,14 @@ test("a full disk while the queue advances does not end the hub with an unhandle
   sup.file = path.join(sup.dir, "agents.json");
   const lost = [];
   const on = (e) => lost.push(e);
+  const events = [];
+  sup.on("event", (e) => events.push(e));
   process.on("unhandledRejection", on);
   try {
     release();
     await new Promise((r) => setTimeout(r, 100));
   } finally { process.off("unhandledRejection", on); }
   assert.deepStrictEqual(lost.map((e) => e.code), []);
+  assert.ok(events.some((e) => e.type === "error" && /could not save the agent list \(ENOTDIR\)/.test(e.text)), "the failed save is shown, not swallowed");
   await sup.stopAll();
 });
