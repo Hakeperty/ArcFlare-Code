@@ -54,6 +54,18 @@ test("edit_file does not overwrite a change made while it waited for approval", 
   fs.rmSync(d, { recursive: true, force: true });
 });
 
+// Without the second check the read after approval blocks on the pipe and the CLI hangs.
+test("edit_file does not hang when the file became a named pipe while it waited", { skip: process.platform === "win32" }, async () => {
+  const d = tmpdir("edit-fifo");
+  const f = path.join(d, "a.txt");
+  fs.writeFileSync(f, "one\n");
+  const swap = async () => { fs.rmSync(f); require("child_process").execFileSync("mkfifo", [f]); return true; };
+  try {
+    const out = await tools.makeExecutor({ cwd: d, approve: swap })("edit_file", { path: "a.txt", old_string: "one", new_string: "ONE" });
+    assert.match(out, /changed while this edit waited/);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
 test("edit_file reports a missing target rather than appending", async () => {
   const d = tmpdir("edit2");
   fs.writeFileSync(path.join(d, "a.txt"), "hello\n");
