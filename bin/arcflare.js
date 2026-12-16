@@ -1250,6 +1250,10 @@ async function genCommand(cfg, argv) {
     if (!m || gen.kindOf(m) !== "video") {
       die(`unknown video model "${named}". Known: ${gen.MODELS.filter((x) => gen.kindOf(x) === "video").map((x) => x.id).join(", ")}`);
     }
+    // Refuse a bad request before a first-use install that downloads gigabytes.
+    try {
+      gen.checkVideo({ model: m.id, prompt, image, size: flag(rest, "--size"), frames: flag(rest, "--frames"), steps: flag(rest, "--steps") });
+    } catch (e) { die(e.message); }
     if (m.licenseWarning) console.log(`  ${c.red("!")} ${c.dim(`${m.label}: ${m.licenseWarning} (${m.license})`)}`);
     await ensureInstalled(cfg, m, rest);
     if (!gen.weightsPresent(m)) {

@@ -437,3 +437,12 @@ test("worker: an unknown video family is an error on the protocol", { skip: !PY 
   assert.notStrictEqual(r.status, 0);
   assert.match(events.find((e) => e.event === "error").message, /unknown video family/);
 });
+
+test("gen video refuses a bad request before it offers to install anything", () => {
+  const run = (...a) => spawnSync(process.execPath, [path.join(__dirname, "..", "bin", "arcflare.js"), "gen", "video", ...a, "--no-install"],
+    { encoding: "utf8", env: { ...process.env, NO_COLOR: "1", ARCFLARE_HOME: fs.mkdtempSync(path.join(os.tmpdir(), "af-gen-cli-")) } });
+  const bad = run("a boat", "--frames", "7");
+  assert.match(bad.stdout + bad.stderr, /4k\+1/);
+  assert.doesNotMatch(bad.stdout + bad.stderr, /not installed|First use/);
+  assert.match(run().stdout + run().stderr, /give a prompt/);
+});
