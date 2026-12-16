@@ -657,11 +657,14 @@ async function prepareModel(cfg, model, ctx, cacheType) {
         spin = ui.spinner(`loading ${displayName(model)} @ ${ui.fmtTokens(p.ctx)} ctx…`);
       } else if (p.stage === "loaded" && spin) {
         spin.stop(`${c.green(ui.sym.ok)} loaded at ${c.accent(ui.fmtTokens(p.ctx))} context` +
-          (p.reducedFrom ? c.dim(`  (reduced from ${ui.fmtTokens(p.reducedFrom)} — device could not fit it)`) : ""));
+          (p.reducedFrom ? c.dim(`  (reduced from ${ui.fmtTokens(p.reducedFrom)} — device could not fit it)`) : "") +
+          (p.offloaded ? c.dim("\n  part of the model runs on the CPU, so replies are slower") : ""));
       } else if (p.stage === "retry" && spin) {
         spin.stop(p.reason === "batch"
           ? `${c.dim(ui.sym.dot)} did not fit — retrying with a smaller batch, same context`
-          : `${c.dim(ui.sym.dot)} did not fit — retrying at ${ui.fmtTokens(p.ctx)}`);
+          : p.reason === "offload"
+            ? `${c.dim(ui.sym.dot)} too big for the GPU — retrying with part of the model on the CPU`
+            : `${c.dim(ui.sym.dot)} did not fit — retrying at ${ui.fmtTokens(p.ctx)}`);
       } else if (p.stage === "failed" && spin) {
         spin.stop(`${c.red(ui.sym.fail)} ${String(p.error).slice(0, 120)}`);
         if (p.log) console.log(c.dim(p.log));

@@ -35,3 +35,12 @@ test("a draft head inside the model file turns on draft-mtp without a draft file
   assert.match(t, /spec-type = draft-mtp/);
   assert.ok(!/model-draft|ngram/.test(t));
 });
+
+test("a model too big for the GPU gets n-gpu-layers auto, so llama.cpp's --fit can put part of it on the CPU", () => {
+  serve.writePresetFor({ id: "m:q6", file: "/x/m.gguf" }, 8192, "f16", 512, true);
+  assert.match(read(), /\[m:q6\][\s\S]*n-gpu-layers = 99/);
+  serve.writePresetFor({ id: "m:q6", file: "/x/m.gguf" }, 8192, "f16", 512, true, "auto");
+  const t = read();
+  assert.match(t, /\[\*\][^[]*n-gpu-layers = 99/); // other models keep the global
+  assert.match(t, /\[m:q6\][\s\S]*n-gpu-layers = auto/);
+});
