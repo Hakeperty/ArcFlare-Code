@@ -238,3 +238,23 @@ test("API: the Arc setting is the owner's to change, and an Arc's instructions a
   assert.strictEqual((await call(other.port, "POST", "/api/settings", { arc: "arc-code" })).status, 403);
   await other.s.close();
 });
+
+test("stopAll stops a server that was still connecting", async () => {
+  let release;
+  function SlowRegistry() {
+    this.servers = new Map();
+    this.add = (name) => new Promise((r) => { release = () => {
+      const s = { tools: [], stopped: false, stop() { this.stopped = true; } };
+      this.servers.set(name, s);
+      r({ ok: true, name, tools: 0 });
+    }; });
+  }
+  const h = new McpHub({ dir: tmp(), load: () => CONFIG, Registry: SlowRegistry });
+  h.enabled.add("blender");
+  const p = h._connect("blender", CONFIG.servers.blender);
+  h.stopAll();
+  const reg = h.reg;
+  release();
+  await p;
+  assert.strictEqual(reg.servers.size, 0);
+});
