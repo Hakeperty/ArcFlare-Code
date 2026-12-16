@@ -6,7 +6,7 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawnSync } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 const harness = require("../lib/harness");
 
 const tmpdir = (n) => fs.mkdtempSync(path.join(os.tmpdir(), "arcflare-" + n + "-"));
@@ -130,15 +130,19 @@ test("adding or removing a store MCP server refuses an mcp.json it cannot parse"
   fs.rmSync(home, { recursive: true, force: true });
 });
 
-test("a temp file left by a crash is reused and cleaned up by the next write", () => {
+test("a temp file left by a crashed run is cleaned up; one of a running writer is left alone", () => {
   const d = tmpdir("tmpname");
   const f = path.join(d, "config.toml");
   fs.writeFileSync(f, 'model = "mine"\n');
-  fs.writeFileSync(f + ".arcflare-tmp", "half a file from a crash");
+  const gone = spawnSync(process.execPath, ["-e", ""]).pid; // has exited
+  fs.writeFileSync(`${f}.arcflare-tmp-${gone}`, "half a file from a crash");
+  const live = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"]);
+  fs.writeFileSync(`${f}.arcflare-tmp-${live.pid}`, "another writer, still going");
   const cx = Object.create(harness.byId("codex"));
   cx.configFile = () => f;
   cx.configure({ port: 1, ctx: 8192, model: MODEL });
-  assert.deepStrictEqual(fs.readdirSync(d).filter((n) => n.includes("tmp")), []);
+  live.kill();
+  assert.deepStrictEqual(fs.readdirSync(d).filter((n) => n.includes("tmp")), [`config.toml.arcflare-tmp-${live.pid}`]);
   fs.rmSync(d, { recursive: true, force: true });
 });
 
