@@ -307,3 +307,21 @@ test("an answer that cannot be saved still ends with an error, so the chat does 
   assert.ok(seen.includes("error"));
   assert.strictEqual(chats.running.has(c.id), false);
 });
+
+test("deleting a chat while it answers leaves no event buffer behind", async () => {
+  const fetchHold = (url, { signal }) => new Response(new ReadableStream({
+    start(c) {
+      c.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'));
+      signal.addEventListener("abort", () => c.error(Object.assign(new Error("aborted"), { name: "AbortError" })));
+    },
+  }));
+  const { chats } = chatMgr({ fetch: fetchHold });
+  const c = chats.create({ title: "going" });
+  await chats.send(c.id, "hello");
+  assert.ok(await waitFor(() => chats.history(c.id).some((e) => e.kind === "delta")));
+  chats.remove(c.id);
+  assert.ok(await waitFor(() => !chats.running.has(c.id)));
+  await sleep(20);
+  assert.strictEqual(chats.rings.has(c.id), false);
+  assert.strictEqual(chats.running.has(c.id), false);
+});
