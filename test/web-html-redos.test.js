@@ -31,3 +31,18 @@ test("tags, comments and code still come out the same", () => {
 test("an unclosed comment hides the rest of the page", () => {
   assert.equal(htmlToText("<p>shown</p><!-- never closed <p>hidden</p>").text, "shown");
 });
+
+// The patterns above are not the only ones a page can steer: a page is read in a worker that is stopped in time.
+test("a page that would take too long to read is cut off and given as plain text", async () => {
+  const web = require("../lib/mcp/web");
+  const pages = { "https://example.com/slow": "<p>start</p>" + "<title>".repeat(150000), "https://example.com/ok": "<html><body><h2>Hi</h2><p>a &amp; b</p></body></html>" };
+  const fetchImpl = async (u) => new Response(pages[u], { status: 200, headers: { "content-type": "text/html" } });
+  const lookup = async () => [{ address: "93.184.216.34", family: 4 }];
+  const t = Date.now();
+  const slow = await web.fetchPage("https://example.com/slow", { fetchImpl, lookup, convertMs: 1000 });
+  assert.ok(Date.now() - t < 4000, `took ${Date.now() - t} ms`);
+  assert.match(slow.text, /^\(This page took too long to read as HTML/);
+  assert.match(slow.text, /start/);
+  const ok = await web.fetchPage("https://example.com/ok", { fetchImpl, lookup });
+  assert.deepStrictEqual({ title: ok.title, text: ok.text, links: ok.links }, htmlToText(pages["https://example.com/ok"], "https://example.com/ok"));
+});
