@@ -827,3 +827,21 @@ test("a .gguf that is a link into blobs/, or a linked model folder, is found; a 
   fs.rmSync(d, { recursive: true, force: true });
   fs.rmSync(other, { recursive: true, force: true });
 });
+
+test("Hugging Face's own cache (HF_HUB_CACHE, HF_HOME) is searched for models", () => {
+  const hub = tmpdir("hfhub");
+  const home = tmpdir("hfhome");
+  fs.mkdirSync(path.join(home, "hub"));
+  const saved = { a: process.env.HF_HUB_CACHE, b: process.env.HF_HOME };
+  try {
+    process.env.HF_HUB_CACHE = hub;
+    assert.ok(models.roots().includes(path.resolve(hub)));
+    delete process.env.HF_HUB_CACHE;
+    process.env.HF_HOME = home;
+    assert.ok(models.roots().includes(path.resolve(home, "hub")));
+  } finally {
+    for (const [k, v] of [["HF_HUB_CACHE", saved.a], ["HF_HOME", saved.b]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    fs.rmSync(hub, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
