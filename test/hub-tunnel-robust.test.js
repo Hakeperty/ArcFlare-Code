@@ -455,3 +455,22 @@ test("3c F1: a pairing the CLI writes between the hub's read and its stat reache
     assert.strictEqual(after, before + 1, "the new pairing is seen on the next pass, not hidden behind the cache");
   } finally { await env.close(); }
 });
+
+// ------------------------------------------------------------ 404 loop ----
+
+test("a relay that keeps answering 404 is polled and posted to with back-off, not in a tight loop", async () => {
+  let gets = 0, posts = 0;
+  const fetch = async (url, init) => {
+    if (init.method === "PUT") return ok();
+    if (init.method === "GET") { gets++; return new Response("{}", { status: 404 }); }
+    posts++;
+    return new Response("{}", { status: 404 });
+  };
+  const hub = newHub({ fetch });
+  await hub.start();
+  hub._queue(CH, resetFrame());
+  await new Promise((r) => setTimeout(r, 700));
+  await hub.stop().catch(() => {});
+  assert.ok(gets <= 3, `polled ${gets} times in 0.7 s`);
+  assert.ok(posts <= 3, `posted ${posts} times in 0.7 s`);
+});
