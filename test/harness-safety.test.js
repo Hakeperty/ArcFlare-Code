@@ -88,3 +88,18 @@ test("writing a config keeps its mode and writes through a symlink", { skip: pro
   assert.ok(JSON.parse(fs.readFileSync(real, "utf8")).provider.arcflare);
   fs.rmSync(d, { recursive: true, force: true });
 });
+
+test("mcp --install refuses to overwrite an mcp.json it cannot parse", () => {
+  const { spawnSync } = require("child_process");
+  const d = tmpdir("mcp-bad");
+  const home = path.join(d, ".arcflare");
+  fs.mkdirSync(home);
+  const mine = '{\n // my servers\n "mcpServers": {"mine": {"command": "x"}}\n}\n';
+  fs.writeFileSync(path.join(home, "mcp.json"), mine);
+  const r = spawnSync(process.execPath, [path.join(__dirname, "..", "bin", "arcflare.js"), "mcp", "--install", "--yes"],
+    { env: { ...process.env, HOME: d, USERPROFILE: d, ARCFLARE_HOME: home, NO_COLOR: "1" }, encoding: "utf8" });
+  assert.notStrictEqual(r.status, 0);
+  assert.match(r.stderr + r.stdout, /could not read/);
+  assert.strictEqual(fs.readFileSync(path.join(home, "mcp.json"), "utf8"), mine);
+  fs.rmSync(d, { recursive: true, force: true });
+});
