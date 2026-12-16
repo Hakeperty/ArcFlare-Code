@@ -606,3 +606,24 @@ test("an agent's event history is bounded by bytes as well as by count", () => {
   assert.ok(bytes < 3 * 1024 * 1024, `kept ${bytes} bytes`);
   assert.ok(h.length >= 1 && h[h.length - 1].text === big, "the newest event is always kept");
 });
+
+test("a stopped agent whose turn ignores abort cannot be restarted until that turn ends", async () => {
+  let release;
+  const stuck = new Promise((r) => { release = r; });
+  const factory = (o) => ({
+    opts: o, messages: [], busy: false,
+    conversation() { return this.messages.slice(); },
+    loadConversation(m) { this.messages = m.slice(); },
+    abort() { /* ignores it */ },
+    async send(text) { this.busy = true; if (text === "hang") await stuck; this.busy = false; return { ok: true, content: "done" }; },
+  });
+  const { sup } = make({ makeAgent: factory, stopWaitMs: 20 });
+  const { id } = sup.create({ name: "slow", cwd: PROJ });
+  await sup.wake(id, "hang");
+  await sup.stop(id);
+  await assert.rejects(sup.wake(id, "again"), { code: "BUSY" });
+  release();
+  await new Promise((r) => setTimeout(r, 20));
+  await sup.wake(id, "again");
+  await sup.stopAll();
+});
