@@ -595,3 +595,14 @@ test("Team mode: saved per agent, passed to the agent factory, refused mid-turn,
   assert.deepStrictEqual([t.role, t.phase, t.kind], ["advisor", "start", "plan"], "team progress reaches the phone");
   await sup.stopAll();
 });
+
+test("an agent's event history is bounded by bytes as well as by count", () => {
+  const { sup } = make();
+  const { id } = sup.create({ name: "big", cwd: PROJ });
+  const big = "y".repeat(20000);
+  for (let i = 0; i < 400; i++) sup._emit(id, "user", { text: big });   // 8 MB offered
+  const h = sup.history(id);
+  const bytes = JSON.stringify(h).length;
+  assert.ok(bytes < 3 * 1024 * 1024, `kept ${bytes} bytes`);
+  assert.ok(h.length >= 1 && h[h.length - 1].text === big, "the newest event is always kept");
+});
