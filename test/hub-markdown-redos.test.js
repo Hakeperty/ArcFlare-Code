@@ -25,3 +25,17 @@ test("closing hashes and trailing spaces come off a heading", () => {
   assert.deepEqual(h.children.map((c) => c.text), ["Title"]);
   assert.deepEqual(draw("# foo#")[0].children.map((c) => c.text), ["foo"]);
 });
+
+test("a long line of unclosed ** or __ is drawn at once", () => {
+  for (const open of ["**a ", "__a "]) {
+    const t = Date.now();
+    draw(open.repeat(25000));
+    assert.ok(Date.now() - t < 500, `${open} took ${Date.now() - t} ms`);
+  }
+});
+
+test("bold text is still drawn as bold", () => {
+  const strong = (s) => draw(s)[0].children.filter((c) => c.children && c.children.length);
+  assert.equal(strong("say **hello there** now").length, 1);
+  assert.equal(strong("say __hello there__ now").length, 1);
+});
