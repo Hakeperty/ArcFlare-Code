@@ -485,3 +485,20 @@ test("default output names never overwrite an existing file", () => {
   fs.writeFileSync(gen.defaultOut(t, { image: "/x/c.png", cwd: dir }), "x");
   assert.match(gen.defaultOut(t, { image: "/x/c.png", cwd: dir }), /c-triposr-2\.glb$/);
 });
+
+test("a resident job that never finishes times out and its worker process is stopped", async () => {
+  const { ResidentWorker } = require("../lib/gen/resident");
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "af-resident-")), "worker.js");
+  fs.writeFileSync(f, `const emit = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+emit({ event: "ready" });
+require("readline").createInterface({ input: process.stdin }).on("line", (l) => {
+  const m = JSON.parse(l);
+  if (m.spec && !m.spec.slow) emit({ job: m.id, event: "done" });
+});`);
+  const w = new ResidentWorker(process.execPath, process.env, { worker: f });
+  const hung = w.run({ slow: true }, { timeoutMs: 400 });
+  const queued = w.run({});
+  await assert.rejects(hung, /timed out after/);
+  assert.strictEqual((await queued).event, "done", "a queued job still runs on a fresh process");
+  w.stop();
+});
