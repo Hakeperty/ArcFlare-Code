@@ -40,3 +40,8 @@ test("engine install refuses a CPU it has no build for instead of fetching an x6
 test("engine install on 32-bit Node on 64-bit Windows still gets the x64 build", () => {
   assert.strictEqual(pick({ platform: "win32", arch: "ia32", gpu: { vulkan: true } })[1], `llama-${TAG}-bin-win-vulkan-x64.zip`);
 });
+
+test("engine install on an Intel Mac says what to do instead of a bare 'no build'", () => {
+  assert.throws(() => ei.pickAssets(ASSETS, { platform: "darwin", arch: "x64" }), /no Intel Mac build.*docs\/install\.md.*set-engine/);
+  assert.strictEqual(pick({ platform: "darwin", arch: "arm64" })[0], "macos-arm64");
+});
