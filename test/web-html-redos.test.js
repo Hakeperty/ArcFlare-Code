@@ -41,7 +41,7 @@ test("a page that would take too long to read is cut off and given as plain text
   const t = Date.now();
   const slow = await web.fetchPage("https://example.com/slow", { fetchImpl, lookup, convertMs: 1000 });
   assert.ok(Date.now() - t < 4000, `took ${Date.now() - t} ms`);
-  assert.match(slow.text, /^\(This page took too long to read as HTML/);
+  assert.match(slow.text, /^\(This page took too long to read as HTML, so its tags were dropped\.\)/);
   assert.match(slow.text, /start/);
   const ok = await web.fetchPage("https://example.com/ok", { fetchImpl, lookup });
   assert.deepStrictEqual({ title: ok.title, text: ok.text, links: ok.links }, htmlToText(pages["https://example.com/ok"], "https://example.com/ok"));
@@ -51,4 +51,14 @@ test("an unclosed comment also hides the text after the last >", () => {
   assert.equal(htmlToText("<p>shown</p><!-- note: a > b and more text").text, "shown");
   assert.equal(htmlToText("<p>x</p> text <!-- trailing").text, "x\n\ntext");
   fast(() => htmlToText("<p>hi</p>" + "<!--".repeat(25000) + "<p>x</p>"));
+});
+
+test("the plain-text fallback drops scripts, styles and comments, and stays fast", () => {
+  const { plainText } = require("../lib/mcp/web");
+  const r = plainText("<script>var x=1;</script><style>p{}</style><p>hi &amp; bye</p><!-- note: a > b and more", "Slow");
+  assert.equal(r.text, "(Slow, so its tags were dropped.)\n\nhi & bye");
+  assert.equal(plainText("<p>a</p><script>never closed <p>b</p>", "X").text, "(X, so its tags were dropped.)\n\na");
+  for (const html of ["<script".repeat(200000), "<script>".repeat(100000) + "</style>", "<style>x</style>".repeat(60000), "&#x".repeat(200000), "<!--".repeat(200000)]) {
+    fast(() => plainText(html, "X"));
+  }
 });
