@@ -46,3 +46,9 @@ test("a page that would take too long to read is cut off and given as plain text
   const ok = await web.fetchPage("https://example.com/ok", { fetchImpl, lookup });
   assert.deepStrictEqual({ title: ok.title, text: ok.text, links: ok.links }, htmlToText(pages["https://example.com/ok"], "https://example.com/ok"));
 });
+
+test("an unclosed comment also hides the text after the last >", () => {
+  assert.equal(htmlToText("<p>shown</p><!-- note: a > b and more text").text, "shown");
+  assert.equal(htmlToText("<p>x</p> text <!-- trailing").text, "x\n\ntext");
+  fast(() => htmlToText("<p>hi</p>" + "<!--".repeat(25000) + "<p>x</p>"));
+});
