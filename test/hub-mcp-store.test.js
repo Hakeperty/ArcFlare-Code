@@ -196,6 +196,21 @@ test("remove: only store servers; switched off first; built-ins and hand-written
   await s.close();
 });
 
+test("remove: when mcp.json cannot be changed the phone sees why and the server stays on", async () => {
+  const { s, port, mcp, file } = await serve("owner");
+  const real = store.removeMcp;
+  try {
+    await call(port, "POST", "/api/mcp/install", { id: "time", command: C("time") });
+    assert.strictEqual((await call(port, "POST", "/api/mcp/time", { enabled: true })).json.status, "on");
+    store.removeMcp = () => { throw new Error("could not read mcp.json: Unexpected token. Nothing was changed."); };
+    const r = await call(port, "DELETE", "/api/mcp/time");
+    assert.strictEqual(r.status, 500);
+    assert.match(r.json.error, /could not read mcp\.json/);
+    assert.ok("time" in JSON.parse(fs.readFileSync(file, "utf8")).mcpServers);
+    assert.ok(mcp.enabled.has("time") && mcp.reg.servers.has("time"), "still switched on");
+  } finally { store.removeMcp = real; await s.close(); }
+});
+
 test("remove checks again after waiting for a connect: a server edited by hand meanwhile is kept", async () => {
   const { s, port, mcp, file } = await serve("owner");
   try {
