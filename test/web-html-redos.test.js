@@ -1,0 +1,33 @@
+"use strict";
+// A fetched page is steered by whoever wrote it. Stray "<" and unclosed comments must not make htmlToText
+// take seconds (100,000 "<" took 4.4 s with /<[^>]*>/, 100,000 chars of "<!--" took 1.5 s).
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { htmlToText } = require("../lib/mcp/web");
+
+const fast = (fn) => { const t = Date.now(); const r = fn(); const ms = Date.now() - t; assert.ok(ms < 500, `took ${ms} ms`); return r; };
+
+test("a page of stray < signs is read at once", () => {
+  fast(() => htmlToText("<p>hi</p>" + "<".repeat(100000)));
+});
+
+test("a page of unclosed comments is read at once", () => {
+  fast(() => htmlToText("<p>hi</p>" + "<!--".repeat(25000) + "<p>x</p>"));
+});
+
+test("text after the last > is kept as it was", () => {
+  assert.equal(htmlToText("<p>x</p><!-- c --><p>y</p> tail < z").text, "x\n\ny\n\ntail < z");
+  assert.equal(htmlToText("<p>1 &lt; 2</p><p>end <b").text, "1 < 2\n\nend <b");
+});
+
+test("tags, comments and code still come out the same", () => {
+  const html = "<title>T <i>x</i></title><!-- gone --><h2>Head</h2><p>a<br>b <a href=\"/x\" title=\"1<2\">link</a></p><pre>if (a) {\n  <b>c</b>\n}</pre>";
+  const { title, text, links } = htmlToText(html, "https://e.com/");
+  assert.equal(title, "T x");
+  assert.equal(text, "T x\n\n## Head\n\na\nb link [1]\n\n```\nif (a) {\n  c\n}\n```");
+  assert.deepEqual(links, [{ text: "link", url: "https://e.com/x" }]);
+});
+
+test("an unclosed comment hides the rest of the page", () => {
+  assert.equal(htmlToText("<p>shown</p><!-- never closed <p>hidden</p>").text, "shown");
+});
