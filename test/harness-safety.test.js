@@ -103,3 +103,16 @@ test("mcp --install refuses to overwrite an mcp.json it cannot parse", () => {
   assert.strictEqual(fs.readFileSync(path.join(home, "mcp.json"), "utf8"), mine);
   fs.rmSync(d, { recursive: true, force: true });
 });
+
+test("adding or removing a store MCP server refuses an mcp.json it cannot parse", () => {
+  const store = require("../lib/store");
+  const home = tmpdir("store-bad");
+  const f = path.join(home, "mcp.json");
+  const mine = '{ // mine\n "mcpServers": {"mine": {"command": "x"}} }';
+  fs.writeFileSync(f, mine);
+  const entry = { id: "e", name: "E", command: "npx", args: ["e"] };
+  assert.throws(() => store.addMcp(entry, { home }), /could not read/);
+  assert.throws(() => store.removeMcp("mine", { home }), /could not read/);
+  assert.strictEqual(fs.readFileSync(f, "utf8"), mine);
+  fs.rmSync(home, { recursive: true, force: true });
+});

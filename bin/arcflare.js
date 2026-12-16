@@ -1803,7 +1803,9 @@ async function storeCommand(cfg, argv) {
       return addMcp(args[0], args.slice(1));
     }
     if (sub === "rm" || sub === "remove") {
-      console.log(store.removeMcp(rest[2])
+      let removed;
+      try { removed = store.removeMcp(rest[2]); } catch (e) { die(e.message); }
+      console.log(removed
         ? `  ${c.green(ui.sym.ok)} removed ${rest[2]} ${c.dim("from ~/.arcflare/mcp.json")}`
         : `  ${c.dim(ui.sym.dot)} ${rest[2] || "that"} is not in ~/.arcflare/mcp.json`);
       return;
