@@ -468,3 +468,20 @@ test("a job whose signal is already aborted never starts a worker", async () => 
   await new Promise((r) => setTimeout(r, 300));
   assert.ok(!fs.existsSync(marker), "the worker never ran");
 });
+
+test("default output names never overwrite an existing file", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "arcflare-out-"));
+  const m = gen.byId("kokoro");
+  const first = gen.defaultSpeechOut(m, "Hi", dir);
+  fs.writeFileSync(first, "x");
+  const second = gen.defaultSpeechOut(m, "Hi", dir);
+  assert.strictEqual(path.basename(second), "hi-kokoro-2.wav");
+  fs.writeFileSync(second, "x");
+  assert.strictEqual(path.basename(gen.defaultSpeechOut(m, "Hi", dir)), "hi-kokoro-3.wav");
+  const v = gen.byId("wan2.2-ti2v-5b");
+  fs.writeFileSync(gen.defaultVideoOut(v, { prompt: "boat", cwd: dir }), "x");
+  assert.match(gen.defaultVideoOut(v, { prompt: "boat", cwd: dir }), /boat-wan2\.2-ti2v-5b-2\.mp4$/);
+  const t = gen.byId("triposr");
+  fs.writeFileSync(gen.defaultOut(t, { image: "/x/c.png", cwd: dir }), "x");
+  assert.match(gen.defaultOut(t, { image: "/x/c.png", cwd: dir }), /c-triposr-2\.glb$/);
+});
