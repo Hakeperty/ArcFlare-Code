@@ -724,3 +724,20 @@ test("remote approval refuses a command too long to show in full", async () => {
   assert.ok(!events.some((e) => e.type === "approval"), "nothing truncated was shown for approval");
   assert.match(events[0].reason, /too long/);
 });
+
+test("read_file and edit_file refuse files too big to load, and devices that never end", async () => {
+  const d = tmpdir("big");
+  const run = tools.makeExecutor({ cwd: d, approveWrites: false });
+  const big = path.join(d, "big.log");
+  fs.writeFileSync(big, "needle\n");
+  fs.truncateSync(big, 20 * 1024 * 1024); // sparse: costs no disk
+  assert.match(await run("read_file", { path: "big.log" }), /^ERROR: .*limit is/);
+  assert.match(await run("edit_file", { path: "big.log", old_string: "needle", new_string: "x" }), /^ERROR: .*limit is/);
+  assert.strictEqual(fs.statSync(big).size, 20 * 1024 * 1024, "the file was not rewritten");
+  fs.writeFileSync(path.join(d, "small.txt"), "fine");
+  assert.match(await run("read_file", { path: "small.txt" }), /fine/);
+  if (process.platform !== "win32") {
+    assert.match(await run("read_file", { path: "/dev/null" }), /^ERROR: .*not a regular file/);
+  }
+  fs.rmSync(d, { recursive: true, force: true });
+});
