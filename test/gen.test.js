@@ -201,7 +201,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (l) => 
   const queued = w.run({});
   await new Promise((r) => setTimeout(r, 300));
   ac.abort();
-  await assert.rejects(slow);
+  await assert.rejects(slow, /cancelled/);
   const done = await queued;
   assert.strictEqual(done.event, "done");
   w.stop();
