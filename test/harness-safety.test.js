@@ -128,3 +128,15 @@ test("adding or removing a store MCP server refuses an mcp.json it cannot parse"
   assert.strictEqual(fs.readFileSync(f, "utf8"), mine);
   fs.rmSync(home, { recursive: true, force: true });
 });
+
+test("a temp file left by a crash is reused and cleaned up by the next write", () => {
+  const d = tmpdir("tmpname");
+  const f = path.join(d, "config.toml");
+  fs.writeFileSync(f, 'model = "mine"\n');
+  fs.writeFileSync(f + ".arcflare-tmp", "half a file from a crash");
+  const cx = Object.create(harness.byId("codex"));
+  cx.configFile = () => f;
+  cx.configure({ port: 1, ctx: 8192, model: MODEL });
+  assert.deepStrictEqual(fs.readdirSync(d).filter((n) => n.includes("tmp")), []);
+  fs.rmSync(d, { recursive: true, force: true });
+});
