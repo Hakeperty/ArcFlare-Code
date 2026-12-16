@@ -1608,7 +1608,7 @@ async function uninstallCommand(cfg, argv) {
   if (plan.configs.length) {
     console.log(`\n  ${c.accent("left as they are")} ${c.dim("— other programs' settings that mention ArcFlare")}`);
     for (const h of plan.configs) {
-      console.log(`    ${h.label.padEnd(10)} ${h.file}` + (h.backup ? `\n               ${c.dim(`backup from before ArcFlare: ${h.backup}`)}` : ""));
+      console.log(`    ${h.label.padEnd(10)} ${h.file}` + (h.noneBefore ? `\n               ${c.dim("there was no file before ArcFlare, so there is nothing to restore")}` : h.backup ? `\n               ${c.dim(`backup from before ArcFlare: ${h.backup}`)}` : ""));
     }
     console.log(`    ${c.dim("Hermes keeps its own settings: `hermes config` to change its model provider")}`);
   }

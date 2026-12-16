@@ -39,7 +39,19 @@ test("a second run does not keep ArcFlare's own config as the user's backup", ()
   oc.configFile = () => f;
   oc.configure({ port: 1, ctx: 8192, model: MODEL }); // no config existed before
   oc.configure({ port: 2, ctx: 8192, model: MODEL });
-  assert.ok(!fs.existsSync(f + ".arcflare-bak"), "nothing of the user's was there to back up");
+  assert.strictEqual(fs.readFileSync(f + ".arcflare-bak", "utf8"), "", "an empty backup records that there was no file");
+  fs.rmSync(d, { recursive: true, force: true });
+});
+
+test("a user's own config that names arcflare is still backed up", () => {
+  const d = tmpdir("cx-own");
+  const f = path.join(d, "config.toml");
+  const mine = '[providers.arcflare]\nbase_url = "http://localhost:1/v1"\n';
+  fs.writeFileSync(f, mine);
+  const cx = Object.create(harness.byId("codex"));
+  cx.configFile = () => f;
+  cx.configure({ port: 1, ctx: 8192, model: MODEL });
+  assert.strictEqual(fs.readFileSync(f + ".arcflare-bak", "utf8"), mine);
   fs.rmSync(d, { recursive: true, force: true });
 });
 
