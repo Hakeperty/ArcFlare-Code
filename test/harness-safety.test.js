@@ -140,3 +140,23 @@ test("a temp file left by a crash is reused and cleaned up by the next write", (
   assert.deepStrictEqual(fs.readdirSync(d).filter((n) => n.includes("tmp")), []);
   fs.rmSync(d, { recursive: true, force: true });
 });
+
+test("an empty or whitespace-only mcp.json counts as empty, not as unreadable", () => {
+  const { spawnSync } = require("child_process");
+  const store = require("../lib/store");
+  const d = tmpdir("mcp-empty");
+  const home = path.join(d, ".arcflare");
+  fs.mkdirSync(home);
+  const f = path.join(home, "mcp.json");
+  for (const body of ["", "  \n\t\n"]) {
+    fs.writeFileSync(f, body);
+    store.addMcp({ id: "e", name: "E", command: "npx", args: ["e"] }, { home });
+    assert.ok(JSON.parse(fs.readFileSync(f, "utf8")).mcpServers.e);
+    fs.writeFileSync(f, body);
+    const r = spawnSync(process.execPath, [path.join(__dirname, "..", "bin", "arcflare.js"), "mcp", "--install", "--yes"],
+      { env: { ...process.env, HOME: d, USERPROFILE: d, ARCFLARE_HOME: home, NO_COLOR: "1" }, encoding: "utf8" });
+    assert.strictEqual(r.status, 0, r.stderr + r.stdout);
+    assert.ok(JSON.parse(fs.readFileSync(f, "utf8")).mcpServers.arcflare);
+  }
+  fs.rmSync(d, { recursive: true, force: true });
+});

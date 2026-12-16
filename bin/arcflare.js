@@ -844,10 +844,12 @@ async function installMcp(cfg, argv) {
 
   let json = {};
   let seeded = null;
-  try { json = JSON.parse(fs.readFileSync(file, "utf8")); }
+  let raw = "";
+  try { raw = fs.readFileSync(file, "utf8"); json = JSON.parse(raw); }
   catch (e) {
     // A file that is there but unreadable or not valid JSON is the user's: refuse, never replace it.
-    if (e.code !== "ENOENT") die(`could not read ${file}: ${e.message}\n  Nothing was changed. Fix or move that file, then run this again.`);
+    // Empty or whitespace-only (what a full disk left behind) holds nothing to lose, so it counts as missing.
+    if (e.code !== "ENOENT" && !(e instanceof SyntaxError && !raw.trim())) die(`could not read ${file}: ${e.message}\n  Nothing was changed. Fix or move that file, then run this again.`);
     // Creating this file makes it the one the agent reads, and the search stops
     // at the first file that has servers — so a new file holding only ourselves
     // would silently hide every server the user already had. Carry them over.
