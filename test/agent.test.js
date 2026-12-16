@@ -758,11 +758,8 @@ test("grep skips a named pipe in the folder instead of hanging on it", { skip: p
   const d = tmpdir("fifo");
   require("child_process").execFileSync("mkfifo", [path.join(d, "pipe")]);
   fs.writeFileSync(path.join(d, "a.txt"), "needle here\n");
-  const run = tools.makeExecutor({ cwd: d });
-  const out = await Promise.race([
-    run("grep", { pattern: "needle" }),
-    new Promise((r) => setTimeout(() => r("TIMEOUT"), 3000)),
-  ]);
-  assert.match(out, /a\.txt:1/);
-  fs.rmSync(d, { recursive: true, force: true });
+  // Without the fix the read blocks synchronously, so the test hangs rather than fails: no timer could fire.
+  try {
+    assert.match(await tools.makeExecutor({ cwd: d })("grep", { pattern: "needle" }), /a\.txt:1/);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
