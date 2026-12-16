@@ -477,3 +477,15 @@ test("account actions share the login lockout: guessing the password through the
   assert.strictEqual(last.code, "LOCKED");
   assert.ok(store.hasAccounts(), "still there");
 });
+
+test("the stand-in hash for unknown usernames is built when the store is made, not on the first login", () => {
+  const { spawnSync } = require("child_process");
+  const code = `
+    const crypto = require("crypto"); let n = 0;
+    const real = crypto.scryptSync; crypto.scryptSync = (...a) => { n++; return real(...a); };
+    const { AuthStore } = require(${JSON.stringify(require.resolve("../lib/hub/auth"))});
+    new AuthStore({ dir: ${JSON.stringify(fs.mkdtempSync(path.join(process.env.ARCFLARE_HOME, "dummy-")))} });
+    process.stdout.write(String(n));`;
+  const r = spawnSync(process.execPath, ["-e", code], { encoding: "utf8" });
+  assert.strictEqual(r.stdout, "1", r.stderr);
+});
