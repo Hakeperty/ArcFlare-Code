@@ -30,9 +30,9 @@ const FAKE_APP = () => {
 
 /**
  * A hub with one owner account and calls, and a signed-in phone-sized page on it.
- * before(calls) runs before the page opens; app: the page is given the app's player; clock: page.clock is installed.
+ * before(calls) runs before the page opens; beforeLogin(page) runs before it loads; app: the page is given the app's player; clock: page.clock is installed.
  */
-async function phone(t, { before, app, clock } = {}) {
+async function phone(t, { before, app, clock, beforeLogin } = {}) {
   const { AuthStore } = require("../lib/hub/auth");
   const { Supervisor } = require("../lib/hub/supervisor");
   const { createHubServer } = require("../lib/hub/server");
@@ -51,6 +51,7 @@ async function phone(t, { before, app, clock } = {}) {
   t.after(async () => { await browser.close(); await hub.close(); });
   const page = await (await browser.newContext(pw.devices["Pixel 7"])).newPage();
   if (app) await page.addInitScript(FAKE_APP);
+  if (beforeLogin) await beforeLogin(page);
   if (clock) await page.clock.install();   // the page's timers can be run ahead
   await page.goto(`http://127.0.0.1:${port}/`);
   await page.fill("#login-user", "owner");
@@ -454,4 +455,24 @@ test("a question covered by a call comes back when the call ends", { skip }, asy
   await page.locator("#sheet-call").waitFor({ state: "hidden", timeout: 10000 });
   await page.locator("#sheet-question").waitFor({ state: "visible" });
   assert.strictEqual(await page.textContent("#question-text"), "Which branch?");
+});
+
+// The call list asked for at sign-in can answer after a call has rung: that answer (no call) must not close the ringing call.
+test("a call that rings while the list of calls is on its way is not shown as missed", { skip }, async (t) => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const { page, calls } = await phone(t, {
+    beforeLogin: (p) => p.route("**/api/calls", async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      const res = await route.fetch();   // the hub's answer is read now, and handed over after the call has started
+      await gate;
+      await route.fulfill({ response: res });
+    }),
+  });
+  calls.start({ say: "Quick question.", from: "Codex" });
+  await page.locator("#call-ringing").waitFor({ state: "visible" });
+  release();
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(await page.isVisible("#call-ringing"), "the older list closed the ringing call");
+  assert.ok(!(await page.isVisible("#call-error")));
 });
