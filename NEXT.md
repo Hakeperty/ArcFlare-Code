@@ -5,11 +5,12 @@ Last checked: 2026-12-21 (sections 1, 2 and 7).
 
 ## 1. Finish `arcflare abliterate`
 
-CLI 1.5.0 and 1.5.1 went out on 2026-12-21, without this command. It is on `claude/clever-ptolemy-hwepiz`. One complete
-run was made that day: Qwen3 0.6B refused 50 of 100 test requests before and 1 after, in 3 min 32 s on a CPU, and the
-Q8_0 copy answers. Its docs page and credits are on the site's branch of the same name, not on its main.
+It is in CLI 1.6.0. One complete run was made on 2026-12-21: Qwen3 0.6B refused 50 of 100 test requests before and 1
+after, in 3 min 32 s on a CPU, and the Q8_0 copy answers. Its docs page, credits and post are on the site's branch
+`claude/clever-ptolemy-hwepiz`, to go live after the release. Then refresh the offline model list
+(`node scripts/snapshot-hub.js`), which still has no command for FLUX.1 schnell.
 
-Still to do: a run with llama-quantize (Q4_K_M), a larger model on a GPU, and its post.
+Still to do: a run with llama-quantize (Q4_K_M), a larger model on a GPU, and how much worse the copy is at other things.
 
 `arcflare engine lmruntime` shipped in 1.5.0: the owner said to keep it on 2026-12-21, knowing that it reads LM
 Studio's private settings and that LM Studio's App Terms allow integration only "through Company published interfaces".
