@@ -4,7 +4,9 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const http = require("http");
+const fs = require("fs");
 const os = require("os");
+const path = require("path");
 
 const ctxmod = require("../lib/agent/context");
 const { Agent } = require("../lib/agent/agent");
@@ -323,4 +325,20 @@ test("/compact makes room before the window is full, and tells the model what to
   assertOrder(agent.messages);
   assert.strictEqual(agent.busy, false);
   assert.strictEqual((await agent.send("go on")).ok, true);
+});
+
+test("a file read again after its result was compacted away is given in full", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "guard-ctx-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "small.txt"), "the port is 4242\n");
+  fs.writeFileSync(path.join(dir, "big.txt"), Array.from({ length: 400 }, (_, i) => `line ${i} ${"y".repeat(40)}`).join("\n"));
+  const small = { call: ["read_file", { path: "small.txt" }] };
+  const big = (offset) => ({ call: ["read_file", { path: "big.txt", offset, limit: 150 }] });
+  const steps = [small, small, big(1), big(100), big(200), big(250), small];
+  let i = 0;
+  const f = await fake(t, (body) => (isSummary(body) ? { content: "read some files" } : steps[i++] || {}));
+  const agent = f.agent({ nCtx: 12288, cwd: dir });
+  assert.strictEqual((await agent.send("find the port")).ok, true);
+  assert.ok(f.events.some((e) => e.type === "compact"), "the session was long enough to compact");
+  assert.match(agent.messages.filter((m) => m.role === "tool").at(-1).content, /4242/);
 });
