@@ -98,3 +98,73 @@ test("project notes are counted once, not twice", async (t) => {
   assert.ok(realSize(f.bodies[0]) < 32768 - 4096);
   assert.ok(!f.events.some((e) => e.type === "compact"), "it fits, so nothing is trimmed");
 });
+
+// ------------------------------------------------------- nothing left to trim ----
+
+const reads = (sizes) => sizes.flatMap((n, i) => [
+  { role: "assistant", content: "", tool_calls: [{ id: "r" + i, type: "function", function: { name: "read_file", arguments: `{"path":"big${i}.js"}` } }] },
+  { role: "tool", tool_call_id: "r" + i, content: `start ${i} ` + "x".repeat(n) + ` end ${i}` },
+]);
+
+test("huge recent tool results are cut when that is the only way to fit, the newest least", () => {
+  const m = [{ role: "system", content: "sys" }, { role: "user", content: "compare the files" }, ...reads([20000, 20000, 9000])];
+  const r = ctxmod.compact(m, 5000);
+  assert.ok(ctxmod.totalTokens(r.messages) <= 5000, `${ctxmod.totalTokens(r.messages)} tokens`);
+  assert.strictEqual(r.used, ctxmod.totalTokens(r.messages));
+  const kept = r.messages.filter((x) => x.role === "tool").map((x) => x.content);
+  assert.strictEqual(kept.length, 3, "every call keeps its result");
+  assert.ok(kept[2].length > kept[0].length, "the newest keeps the most");
+  for (const [i, text] of kept.entries()) assert.ok(text.startsWith(`start ${i} `) && text.endsWith(` end ${i}`), "both ends stay");
+  assert.match(kept[0], /\[\d+ characters cut to fit the context window/);
+  assert.ok(r.actions.length > 0);
+});
+
+test("a file the model wrote is cut in its call too, and the call stays valid JSON", () => {
+  const m = [
+    { role: "system", content: "sys" }, { role: "user", content: "write it" },
+    { role: "assistant", content: "", tool_calls: [{ id: "w", type: "function", function: { name: "write_file", arguments: JSON.stringify({ path: "a.js", content: "y\n".repeat(20000) }) } }] },
+    { role: "tool", tool_call_id: "w", content: "wrote a.js" },
+  ];
+  const before = m[2].tool_calls[0].function.arguments;
+  const r = ctxmod.compact(m, 3000);
+  assert.ok(ctxmod.totalTokens(r.messages) <= 3000);
+  const args = JSON.parse(r.messages[2].tool_calls[0].function.arguments);
+  assert.strictEqual(args.path, "a.js");
+  assert.match(args.content, /characters cut/);
+  assert.strictEqual(m[2].tool_calls[0].function.arguments, before, "the caller's messages are not changed");
+});
+
+/** Refuses a prompt over `window` the way llama-server does, counting `factor` real tokens per estimated one. */
+const strict = (window, factor, reply = {}) => (body) => {
+  const n = Math.round(realSize(body) * factor);
+  if (n <= window) return { usage: { prompt_tokens: n }, ...reply };
+  return { status: 400, error: { code: 400, type: "exceed_context_size_error", n_prompt_tokens: n, n_ctx: window,
+    message: `request (${n} tokens) exceeds the available context size (${window} tokens), try increasing it` } };
+};
+
+test("a prompt the server refuses as too long is compacted and sent again", async (t) => {
+  const f = await fake(t, strict(16384, 2.5));   // text far denser than the estimate thinks
+  const agent = f.agent({ nCtx: 16384 });
+  agent.loadConversation(history(9, 3000));
+  const r = await agent.send("go on");
+  assert.strictEqual(r.ok, true, JSON.stringify(f.events.filter((e) => e.type === "error")));
+  assert.strictEqual(f.bodies.length, 2);
+  assert.ok(f.events.some((e) => e.type === "compact"));
+  assert.strictEqual(f.bodies[1].messages.at(-1).content, "go on");
+});
+
+test("a server running a smaller window than it was asked for is believed", async (t) => {
+  const f = await fake(t, strict(8192, 1));
+  const agent = f.agent({ nCtx: 65536 });
+  agent.loadConversation(history(20, 3000));
+  assert.strictEqual((await agent.send("go on")).ok, true);
+  assert.strictEqual(agent.usage().window, 8192);
+});
+
+test("a prompt refused twice ends the turn and says why", async (t) => {
+  const f = await fake(t, () => strict(10, 1)({ messages: [{ role: "user", content: "x".repeat(999) }], tools: [] }));
+  const r = await f.agent({ nCtx: 16384 }).send("hello");
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(f.bodies.length, 2, "asked again once, no more");
+  assert.match(r.error, /exceeds the available context size/);
+});
