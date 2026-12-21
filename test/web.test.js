@@ -43,6 +43,18 @@ test("addresses on this machine or network are refused, by name and by lookup", 
   assert.strictEqual((await web.checkUrl("https://example.com/a", { lookup: publicDns })).href, "https://example.com/a");
 });
 
+test("a private IPv4 address written inside an IPv6 one is refused too", async () => {
+  for (const ip of ["::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:a9fe:a9fe", "0:0:0:0:0:ffff:c0a8:101", "::7f00:1", "::ffff:0:7f00:1",
+    "64:ff9b::7f00:1", "64:ff9b::10.0.0.1", "64:ff9b::", "2002:7f00:1::", "2002:c0a8:101::1", "2002:7f00::", "2002:a00:1:2:3:4:5:6"]) {
+    await assert.rejects(web.checkUrl(`http://[${ip}]/`, { lookup: publicDns }), /this machine or this network/, ip);
+    await assert.rejects(web.checkUrl("http://example.com/", { lookup: async () => [{ address: ip, family: 6 }] }), /this machine or this network/, `DNS: ${ip}`);
+  }
+  for (const ip of ["::", "::1", "fe80::1%eth0", "fd00::1", "ff02::1"]) assert.strictEqual(web.privateIp(ip), true, ip);
+  for (const ip of ["::ffff:5db8:d822", "64:ff9b::5db8:d822", "2002:5db8:d822::1", "2606:4700:4700::1111", "2606:4700:0:0:0:0:0:1"]) {
+    assert.strictEqual(web.privateIp(ip), false, ip);
+  }
+});
+
 test("a redirect to a private address is refused at the hop, not followed", async () => {
   const fetchImpl = fakeFetch({ "https://example.com/go": { status: 302, headers: { location: "http://127.0.0.1:8080/secret" } } });
   await assert.rejects(web.fetchPage("https://example.com/go", { fetchImpl, lookup: publicDns }), /this machine or this network/);
