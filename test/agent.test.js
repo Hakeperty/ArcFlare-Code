@@ -203,6 +203,22 @@ test("compaction explains what it did", () => {
   assert.ok(r.actions.every((a) => typeof a === "string"));
 });
 
+// Trimming to just under the limit put the next step over it again, and every trim rewrites early messages, which
+// makes llama.cpp read the whole conversation again.
+test("once the window is full, compaction is rare, not every step", () => {
+  let m = [{ role: "system", content: "sys" }, { role: "user", content: "go" }];
+  let compactions = 0;
+  for (let i = 0; i < 60; i++) {
+    m.push({ role: "assistant", content: "", tool_calls: [{ id: "t" + i, function: { name: "read_file", arguments: "{}" } }] });
+    m.push({ role: "tool", tool_call_id: "t" + i, content: "x".repeat(2000) });
+    const r = ctxmod.compact(m, 12000);
+    if (r.changed) compactions++;
+    m = r.messages;
+    assert.ok(ctxmod.totalTokens(m) <= 12000);
+  }
+  assert.ok(compactions >= 1 && compactions <= 12, `${compactions} compactions in 60 steps`);
+});
+
 test("token estimate is in a sane range", () => {
   const text = "const x = 1;\n".repeat(100); // 1300 chars
   const n = ctxmod.estimate(text);
@@ -804,4 +820,13 @@ test("grep skips a named pipe in the folder instead of hanging on it", { skip: p
   try {
     assert.match(await tools.makeExecutor({ cwd: d })("grep", { pattern: "needle" }), /a\.txt:1/);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+// Each part of the bar was rounded and drawn on its own, so a full window ran past the end of the line.
+test("the /context bar is one width whether the window is empty, full or overfull", () => {
+  const { contextBar } = require("../lib/agent/run");
+  const cells = (conversation, window = 8000) =>
+    (contextBar({ system: 400, notes: 300, skills: 100, mcp: 50, tools: 900, conversation, window }, 32).split("\n")[0].match(/[█░]/g) || []).length;
+  for (const n of [0, 2000, 6250, 7000, 14000, 90000]) assert.strictEqual(cells(n), 32, `conversation of ${n}`);
+  assert.match(contextBar({ system: 0, notes: 0, skills: 0, mcp: 0, tools: 0, conversation: 16000, window: 8000 }), /200%/);
 });
