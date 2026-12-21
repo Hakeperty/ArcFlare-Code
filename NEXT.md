@@ -3,14 +3,16 @@
 What is waiting, in order, and what to do for each. Update this file in the same commit as the work it describes.
 Last checked: 2026-12-21 (sections 1, 2 and 7).
 
-## 1. Release CLI 1.5.0
+## 1. Finish `arcflare abliterate`
 
-The version and `release-notes/1.5.0.md` are ready on `claude/clever-ptolemy-hwepiz`. Merging it to main publishes the
-release. Merge this repo before the desktop app, whose release build takes the engine from this main.
+CLI 1.5.0 went out on 2026-12-21, without this command. It is on `claude/clever-ptolemy-hwepiz` and `claude/abliterate`.
 
-`arcflare engine lmruntime` ships in it: the owner said to keep it on 2026-12-21, knowing that it reads LM Studio's
-private settings and that LM Studio's App Terms allow integration only "through Company published interfaces". If LM
-Studio objects, remove it together with its post and its row on the commands page.
+Still to do: one complete real run of the command, a larger model on a GPU, its docs page, its post, and the credits
+on /licenses (transformers, sentencepiece, protobuf, the llama.cpp converter and AdvBench).
+
+`arcflare engine lmruntime` shipped in 1.5.0: the owner said to keep it on 2026-12-21, knowing that it reads LM
+Studio's private settings and that LM Studio's App Terms allow integration only "through Company published interfaces".
+If LM Studio objects, remove it together with its post and its row on the commands page.
 
 ## 2. Not tried on real hardware
 
@@ -40,8 +42,6 @@ secrets into it, and add a ruleset for `v*` tags. The code side is done.
 
 ## 5. Open security items
 
-- `SECURITY-LOG.md` #5 (build the dummy password hash at start), #11 (the event ring is bounded by count, not by
-  bytes), #13 (a restart while a stopped agent is still finishing).
 - `complaints.md` #5: the updater installs from GitHub with no signature check.
 
 ## 6. Rules copy
@@ -66,7 +66,7 @@ Each is ahead of main and was never merged. Merge it, take what is still useful,
 | `ccr-882eaf18-777klu` | 2026-10-11 | Bundled model hub snapshot |
 | `ccr-f1048945-e81rq0` | 2026-10-09 | Kitten TTS 0.8 |
 | `lmstudio-engine` | 2026-11-06 | LM Studio engine |
-| `claude/ui-review-workflow-optimize-3krdjx` | 2026-11-10 | Phone UI and small fixes. Three are ported; 47d066e, 6a02098, 13f218e, 33a29bc, d2d4439, 8c402cc and 7e676f4 still have to be compared with today's code |
+| `claude/ui-review-workflow-optimize-3krdjx` | 2026-11-10 | Compared with today's code on 2026-12-21: the fixes are in. Only looks are left: larger touch targets in the queue and agent bar (8c402cc) and room under the last agent card (7e676f4) |
 | `claude/app-design-blog-model-optimization-0r2qmy` | 2026-11-12 | Only the Sponsor button is left |
 
 ## 8. AI on the phone: what is done and what comes next
