@@ -16,6 +16,18 @@ test("n-gram speculation is on by default and written into the model's section",
   assert.match(read(), /\[m:q6\][\s\S]*spec-type = ngram-simple,ngram-mod/);
 });
 
+test("a dense model also gets guesses for short repeats; a mixture-of-experts or unread one keeps llama.cpp's minimum", () => {
+  const min = (meta, spec = true) => {
+    serve.writePresetFor({ id: "m:q6", file: "/x/m.gguf", meta }, 8192, "f16", 2048, spec);
+    return (/spec-ngram-mod-n-min = (\d+)/.exec(read()) || [])[1];
+  };
+  assert.strictEqual(min({ expertCount: null }), "16");
+  assert.strictEqual(min({ expertCount: 64 }), undefined);
+  assert.strictEqual(min(undefined), undefined);
+  assert.strictEqual(min({ expertCount: null, nextnLayers: 1 }), undefined);
+  assert.strictEqual(min({ expertCount: null }, false), undefined);
+});
+
 test("arcflare spec off leaves it out", () => {
   assert.strictEqual(serve.specFor({ spec: "off" }), false);
   serve.writePresetFor({ id: "m:q6", file: "/x/m.gguf" }, 8192, "f16", 2048, serve.specFor({ spec: "off" }));
