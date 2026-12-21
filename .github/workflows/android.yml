@@ -17,6 +17,7 @@ on:
     branches: [main]
     # Tags are not path-filtered (a tag push must always run the release).
     tags: ["v*"]
+    paths: ["android/**", "lib/hub/ui/**", ".github/workflows/android.yml"]
   pull_request:
     paths: ["android/**", "lib/hub/ui/**", ".github/workflows/android.yml"]
   workflow_dispatch:
