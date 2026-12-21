@@ -1464,6 +1464,8 @@ async function genCommand(cfg, argv) {
     return;
   }
 
+  if (sub && !sub.startsWith("-") && !["list", "ls"].includes(sub)) die(`unknown command "gen ${sub}". Use: arcflare gen image, video, 3d, tts, setup, check, default or list`);
+
   // `arcflare gen` — the table, one section per kind.
   const rows = gen.status(cfg);
   const py = gen.findPython(cfg);

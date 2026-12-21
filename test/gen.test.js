@@ -543,6 +543,11 @@ test("gen 3d refuses a bad seed or a missing image before looking at the install
   assert.match(runGen("3d"), /give an image/);
 });
 
+test("a mistyped gen command is an error, not the list of models", () => {
+  assert.match(runGen("imge", "a boat"), /unknown command "gen imge".*gen image/);
+  assert.match(runGen("list"), /3D generation/);
+});
+
 test("gen tts refuses a bad seed or over-long text before it offers to install anything", () => {
   const bad = runGen("tts", "hello", "--seed", "abc");
   assert.match(bad, /--seed is a whole number/);
