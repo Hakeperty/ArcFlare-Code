@@ -1,4 +1,4 @@
-"""ArcFlare's generation worker: image (or text) -> 3D mesh, text -> speech, text or image -> video.
+"""ArcFlare's generation worker: image (or text) -> 3D mesh, text -> speech, text or image -> video, text -> picture.
 
 Spawned by lib/gen/index.js with one argument, a JSON spec file. Writes one
 JSON object per line to stdout -- {"event": "stage" | "info" | "done" | "error"}
@@ -100,6 +100,7 @@ def torch_info():
 # --------------------------------------------------------------------- check --
 
 FAMILY_IMPORTS = {
+    "abliterate": ["torch", "transformers"],
     "hunyuan3d-2": ["hy3dgen.shapegen"],
     "hunyuan3d-2.1": ["hy3dshape.pipelines"],
     "triposr": ["tsr.system"],
@@ -111,6 +112,7 @@ FAMILY_IMPORTS = {
     "whisper": ["transformers", "librosa", "soundfile"],
     "wan-ti2v": ["diffusers", "cv2"],
     "cogvideox": ["diffusers", "cv2"],
+    "flux": ["diffusers"],
 }
 
 
@@ -647,6 +649,56 @@ VIDEO = {
 }
 
 
+# ------------------------------------------------------------------- image --
+
+class Explained(RuntimeError):
+    """Already says in plain words what to do, so it is shown without its type or a traceback."""
+
+
+def need_access(repo):
+    """Ask for one small file first: some makers want a Hugging Face login, and diffusers does not say so clearly."""
+    from huggingface_hub import hf_hub_download
+    try:
+        hf_hub_download(repo, "model_index.json")
+    except Exception as e:  # noqa: BLE001 - only the refusal is explained here
+        if type(e).__name__ != "GatedRepoError":
+            raise
+        hf = os.path.join(os.path.dirname(sys.executable), "hf")
+        raise Explained(f"the maker of this model asks you to sign in first. 1. Open https://huggingface.co/{repo}, log in and "
+                           f"accept (this shares your contact details with them). 2. Run: \"{hf}\" auth login. 3. Try again") from None
+
+
+def image_flux(spec, device):
+    import torch
+    from diffusers import FluxPipeline
+
+    def load():
+        need_access(spec["hf"])
+        pipe = FluxPipeline.from_pretrained(spec["hf"], torch_dtype=torch.bfloat16)
+        # Its largest part is 23.8 GB and needs room to work in: with less free than that, it goes layer by layer.
+        tight = device.startswith("cuda") and torch.cuda.mem_get_info()[0] < 25e9
+        place_pipeline(pipe, device, sequential_below=float("inf") if tight else None)
+        pipe.vae.enable_tiling()
+        return pipe
+
+    stage("load-model", repo=spec["hf"])
+    pipe = cached(("flux", spec["hf"], device), load)
+    stage("denoise", step=0, steps=spec["steps"])
+    # The card's own settings: no guidance, and at most 256 tokens of prompt.
+    picture = pipe(prompt=spec["prompt"], height=spec["height"], width=spec["width"], guidance_scale=0.0,
+                   num_inference_steps=spec["steps"], max_sequence_length=spec["maxTokens"],
+                   generator=torch.Generator("cpu").manual_seed(spec["seed"]),
+                   callback_on_step_end=step_progress(spec["steps"])).images[0]
+    stage("export", file=spec["out"])
+    picture.save(spec["out"])
+    emit("done", file=spec["out"], width=picture.width, height=picture.height, device=device)
+
+
+IMAGE = {
+    "flux": image_flux,
+}
+
+
 # ---------------------------------------------------------------------- main --
 
 def run(spec):
@@ -663,6 +715,10 @@ def run(spec):
         if family not in VIDEO:
             raise ValueError(f"unknown video family {family!r}")
         return VIDEO[family](spec, device)
+    if spec.get("action") == "image":
+        if family not in IMAGE:
+            raise ValueError(f"unknown image family {family!r}")
+        return IMAGE[family](spec, device)
     if family.startswith("hunyuan"):
         return gen_hunyuan(spec, device)
     if family == "triposr":
@@ -671,9 +727,11 @@ def run(spec):
 
 
 def error_message(e):
+    if isinstance(e, Explained):
+        return str(e)
     msg = f"{type(e).__name__}: {e}"
     if "out of memory" in str(e).lower():
-        msg += " -- try a smaller model, a lower --octree (3D) or a smaller --size or fewer --frames (video), or close what else is on the GPU"
+        msg += " -- try a smaller model, a lower --octree (3D), a smaller --size (pictures and video) or fewer --frames (video), or close what else is on the GPU"
     return msg
 
 
@@ -703,7 +761,8 @@ def serve():
             else:
                 run(msg["spec"])
         except Exception as e:  # noqa: BLE001 - a job failing must not end the worker
-            traceback.print_exc()
+            if not isinstance(e, Explained):
+                traceback.print_exc()
             emit("error", message=error_message(e))
         finally:
             CURRENT_JOB = None
@@ -721,6 +780,7 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as e:  # noqa: BLE001 - report every failure on the protocol
-        traceback.print_exc()
+        if not isinstance(e, Explained):
+            traceback.print_exc()
         emit("error", message=error_message(e))
         sys.exit(1)

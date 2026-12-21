@@ -381,6 +381,21 @@ class WanPipeline(_Pipe): pass
 class WanImageToVideoPipeline(_Pipe): pass
 class CogVideoXPipeline(_Pipe): pass
 class CogVideoXImageToVideoPipeline(_Pipe): pass
+class FluxPipeline(_Pipe):
+    def __call__(self, **kw):
+        kw.pop("callback_on_step_end")(self, 0, 0, {})
+        kw["generator"] = kw["generator"].seed
+        open(os.environ["STUB_LOG"], "w").write(json.dumps(kw))
+        class Pic:
+            width, height = kw["width"], kw["height"]
+            def save(self, f): open(f, "wb").write(b"png")
+        class Out: images = [Pic()]
+        return Out()
+`);
+  mod("huggingface_hub/__init__.py", `
+class GatedRepoError(Exception): pass
+def hf_hub_download(repo, name):
+    if "gated" in repo: raise GatedRepoError("401 for " + repo)
 `);
   return dir;
 }
@@ -438,6 +453,72 @@ test("worker: an unknown video family is an error on the protocol", { skip: !PY 
   assert.match(events.find((e) => e.event === "error").message, /unknown video family/);
 });
 
+const imageSpec = (o) => ({ action: "image", family: "flux", hf: "black-forest-labs/FLUX.1-schnell", prompt: "a boat",
+  out: path.join(fs.mkdtempSync(path.join(os.tmpdir(), "af-pic-")), "p.png"), width: 768, height: 1024, steps: 4, seed: 7, maxTokens: 256, device: "cpu", ...o });
+
+test("worker: FLUX.1 schnell runs with its card's settings and writes the picture", { skip: !PY && "no python3" }, () => {
+  const spec = imageSpec({});
+  const { r, events, call } = runStubbed(spec);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.deepStrictEqual(call, { prompt: "a boat", height: 1024, width: 768, guidance_scale: 0, num_inference_steps: 4, max_sequence_length: 256, generator: 7 });
+  const done = events.find((e) => e.event === "done");
+  assert.deepStrictEqual([done.file, done.width, done.height], [spec.out, 768, 1024]);
+  assert.ok(fs.statSync(spec.out).size > 0);
+});
+
+test("worker: FLUX.1 schnell goes layer by layer when the card has too little free for its largest part", { skip: !PY && "no python3" }, () => {
+  const code = `
+import sys, types; sys.path.insert(0, sys.argv[1])
+import worker
+class Pipe:
+    vae = types.SimpleNamespace(enable_tiling=lambda: None)
+    def enable_sequential_cpu_offload(self): print("layers", file=sys.stderr)
+    def enable_model_cpu_offload(self): print("parts", file=sys.stderr)
+    def __call__(self, **kw): raise SystemExit
+free = float(sys.argv[2])
+cuda = types.SimpleNamespace(mem_get_info=lambda: (free * 1e9, 25.7e9), get_device_properties=lambda i: types.SimpleNamespace(total_memory=25.7e9))
+gen = lambda d: types.SimpleNamespace(manual_seed=lambda s: s)
+sys.modules["torch"] = types.SimpleNamespace(cuda=cuda, bfloat16="bf16", Generator=gen)
+sys.modules["diffusers"] = types.SimpleNamespace(FluxPipeline=types.SimpleNamespace(from_pretrained=lambda *a, **k: Pipe()))
+sys.modules["huggingface_hub"] = types.SimpleNamespace(hf_hub_download=lambda *a: None)
+worker.image_flux({"hf": "x/y", "steps": 4, "prompt": "p", "height": 64, "width": 64, "maxTokens": 256, "seed": 1}, "cuda")
+`;
+  const how = (free) => spawnSync(PY, ["-c", code, path.join(__dirname, "..", "lib", "gen"), String(free)],
+    { encoding: "utf8", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } }).stderr.trim();
+  assert.strictEqual(how(25.3), "parts");
+  assert.strictEqual(how(23), "layers");
+});
+
+test("worker: a model that wants a Hugging Face login says how to sign in", { skip: !PY && "no python3" }, () => {
+  const { r, events } = runStubbed(imageSpec({ hf: "maker/gated-model" }));
+  assert.notStrictEqual(r.status, 0);
+  assert.match(events.find((e) => e.event === "error").message, /^the maker .*https:\/\/huggingface\.co\/maker\/gated-model.*auth login/s);
+  assert.doesNotMatch(r.stderr, /Traceback/);
+});
+
+test("gen image refuses what it cannot make before anything starts, and picks a new seed each time", async () => {
+  const c = (o) => gen.checkImage({ prompt: "a boat", ...o });
+  assert.throws(() => c({ prompt: " " }), /give a prompt/);
+  assert.throws(() => c({ model: "nope" }), /unknown model.*flux\.1-schnell/);
+  assert.throws(() => c({ model: "triposr" }), /not an image model/);
+  assert.throws(() => c({ size: "1000x700" }), /multiples of 16/);
+  assert.throws(() => c({ size: "big" }), /WIDTHxHEIGHT/);
+  assert.throws(() => c({ size: "00x00" }), /multiples of 16/);
+  assert.throws(() => c({ steps: 0 }), /--steps/);
+  assert.throws(() => c({ seed: "abc" }), /--seed/);
+  assert.throws(() => c({ out: "boat.gif" }), /\.png, \.jpg or \.webp/);
+  const d = c({});
+  assert.deepStrictEqual([d.m.id, d.width, d.height, d.steps], ["flux.1-schnell", 1024, 1024, 4]);
+  assert.notStrictEqual(d.seed, c({}).seed);
+  assert.strictEqual(c({ seed: 5 }).seed, 5);
+  await assert.rejects(gen.image({}, { prompt: "a boat" }), /gen setup flux\.1-schnell/);
+  await assert.rejects(gen.generate({}, { model: "flux.1-schnell", prompt: "x" }), /an image model — use `arcflare gen image`/);
+  const cli = runGen("image", "a boat", "--size", "70x70");
+  assert.match(cli, /multiples of 16/);
+  assert.doesNotMatch(cli, /not installed|First use/);
+  assert.match(runGen("image", "a boat"), /sign in to Hugging Face.*not installed/s);
+});
+
 test("gen video refuses a bad request before it offers to install anything", () => {
   const run = (...a) => spawnSync(process.execPath, [path.join(__dirname, "..", "bin", "arcflare.js"), "gen", "video", ...a, "--no-install"],
     { encoding: "utf8", env: { ...process.env, NO_COLOR: "1", ARCFLARE_HOME: fs.mkdtempSync(path.join(os.tmpdir(), "af-gen-cli-")) } });
@@ -460,6 +541,11 @@ test("gen 3d refuses a bad seed or a missing image before looking at the install
   assert.match(bad, /--seed is a whole number/);
   assert.doesNotMatch(bad, /Python|not installed/);
   assert.match(runGen("3d"), /give an image/);
+});
+
+test("a mistyped gen command is an error, not the list of models", () => {
+  assert.match(runGen("imge", "a boat"), /unknown command "gen imge".*gen image/);
+  assert.match(runGen("list"), /3D generation/);
 });
 
 test("gen tts refuses a bad seed or over-long text before it offers to install anything", () => {

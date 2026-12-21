@@ -703,6 +703,7 @@ const HELP_GROUPS = [
     ["arcflare run", "arc-code", "chat with an Arc (arcflare agent arc-code: as an agent)"],
     ["arcflare arcs use", "<name>|off", "use an Arc's instructions on every model you run"],
     ["arcflare create", "<name> -f Modelfile", "a model of your own: FROM, PARAMETER, SYSTEM (Ollama's format)"],
+    ["arcflare abliterate", "[model]", "a copy of a chat model with its refusals removed (--quant Q4_K_M)"],
     ["arcflare show", "<name>", "an Arc's Modelfile (arcflare arcs rm <name> deletes one of yours)"],
   ]],
   ["agent & harnesses", [
@@ -722,7 +723,8 @@ const HELP_GROUPS = [
     ["arcflare mcp logout", "<s|--all>", "delete stored sign-in tokens"],
   ]],
   ["generate", [
-    ["arcflare gen", "", "the 3D, speech and video models"],
+    ["arcflare gen", "", "the 3D, speech, picture and video models"],
+    ["arcflare gen image", "\"prompt\"", "text to a picture (.png); --size, --steps, --seed"],
     ["arcflare gen video", "\"prompt\"", "text to .mp4; --image pic.png animates a picture; --size, --frames, -m"],
     ["arcflare gen 3d", "<image>", "image to mesh (.glb); --prompt \"...\" for text"],
     ["arcflare say", "\"text\"", "speak it: --like clip.wav copies a voice, --describe \"...\" makes one, --as <saved>, --play"],
@@ -1093,6 +1095,59 @@ function voiceCommand(argv) {
   }
 }
 
+/** arcflare abliterate [model]: choose a chat model and make a copy of it without its refusals. */
+async function abliterateCommand(cfg, argv) {
+  const abl = require("../lib/abliterate"), gen = require("../lib/gen"), hubmod = require("../lib/hub");
+  const { data } = await hubmod.load({ cfg });
+  const quant = flag(argv, "--quant");
+  let name = argv.slice(1).find((a, i, all) => !a.startsWith("-") && !["--quant", "--torch", "--torch-from"].includes(all[i - 1]));
+  if (!name) {
+    if (!process.stdin.isTTY) die("usage: arcflare abliterate <model or user/repo> [--quant Q4_K_M]");
+    name = await ui.select("Choose a model to abliterate", abl.choices(data.models)
+      .map((m) => ({ label: m.name, hint: `${m.defaultSize} ${ui.sym.dot} ${m.license}`, value: m.slug })));
+    if (!name) return;
+  }
+  const quantizer = abl.findQuantizer(engine.findServer(cfg.llamaServer, cfg.backend));
+  let pick;
+  try {
+    pick = abl.resolve(name, data.models);
+    abl.plan(pick.repo, { quant, quantizer });
+  } catch (e) { die(e.message); }
+  console.log(`\n  ${c.bold("Abliterate")} ${c.accent(pick.repo)}\n`);
+  for (const l of [
+    "This makes a copy of the model with its refusals removed. The original model is not changed.",
+    "The copy may produce harmful, false or illegal content. For adults (18+) only, and only for lawful uses.",
+    `The original model's licence still applies to the copy${pick.license ? `: ${pick.license}` : ". Read it on its Hugging Face page"}.`,
+    "It downloads the original weights, and needs memory for all of them and free disk space of 3.5 times their size.",
+  ]) console.log(`  ${c.accent(ui.sym.warn)} ${l}`);
+  if (!argv.includes("--accept-uncensored") && process.env.ARCFLARE_ACCEPT_UNCENSORED !== "1") {
+    if (!process.stdin.isTTY) die("re-run with --accept-uncensored to confirm you have read this");
+    const a = await ui.ask("Type yes to continue");
+    if (String(a).trim().toLowerCase() !== "yes") { console.log(`  ${c.dim("cancelled: nothing was downloaded")}`); return; }
+  }
+  if (!gen.installed(abl.ENV)) {
+    console.log(`\n  ${c.dim("setting up Python and PyTorch, the first time only")}`);
+    try {
+      const { check } = await setupWithTorch(cfg, abl.ENV, argv);
+      // No GPU is only slow here, so what counts is that everything imports.
+      if (!gen.installed(abl.ENV)) die(`setup did not finish: ${(check.problems || []).join("; ")}`);
+    } catch (e) { die(e.message); }
+  }
+  if (!quantizer) console.log(`  ${c.dim("this engine has no llama-quantize, so the copy will be Q8_0 (arcflare engine install adds it)")}`);
+  const spin = ui.spinner("starting");
+  try {
+    const r = await abl.abliterate(cfg, { repo: pick.repo, quant, quantizer, onStage: (s) => spin.update(s) });
+    spin.stop(`${c.green(ui.sym.ok)} refused ${r.before} of ${r.of} test requests before, ${r.after} after`);
+    console.log(`    ${c.dim(r.file)}`);
+    console.log(`  ${c.dim("Refusals are counted by their wording. How well it does everything else was not tested.")}`);
+    console.log(`  ${c.dim(`the original weights stay in ${path.join(gen.HF_CACHE, "models--" + pick.repo.replace("/", "--"))}: delete them if you need the space`)}`);
+    console.log(`  ${c.dim("next:")} ${c.accent(`arcflare run ${path.basename(r.file, ".gguf")}`)}`);
+  } catch (e) {
+    spin.stop(`${c.red(ui.sym.fail)} ${e.message}`);
+    process.exitCode = 1;
+  }
+}
+
 /** gen setup, choosing the torch build automatically unless --torch / --torch-from say otherwise. */
 async function setupWithTorch(cfg, m, argv) {
   const gen = require("../lib/gen");
@@ -1192,7 +1247,7 @@ async function genCommand(cfg, argv) {
     }
     if (ch.ok && m === gen.WHISPER) console.log(`\n  ${c.green(ui.sym.ok)} ready ${c.dim("— the hub uses it after each call from an agent")}`);
     else if (ch.ok) {
-      const example = { tts: `arcflare gen tts "hello there" -m ${m.id}`, video: `arcflare gen video "a boat at sunrise" -m ${m.id}`,
+      const example = { tts: `arcflare gen tts "hello there" -m ${m.id}`, image: `arcflare gen image "a boat at sunrise" -m ${m.id}`, video: `arcflare gen video "a boat at sunrise" -m ${m.id}`,
         "3d": `arcflare gen 3d photo.png -m ${m.id}` }[gen.kindOf(m)];
       console.log(`\n  ${c.green(ui.sym.ok)} ready — ${c.accent(example)}`);
     }
@@ -1247,6 +1302,41 @@ async function genCommand(cfg, argv) {
     console.log(`  ${c.dim(`${r.faces != null ? r.faces.toLocaleString() + " faces · " : ""}` +
       `${ui.fmtBytes(r.bytes)} · ${(r.ms / 1000).toFixed(1)}s total` +
       (r.shape_seconds ? ` · ${r.shape_seconds}s shape` : "") + ` · ${r.device || ""}`)}`);
+    return;
+  }
+
+  if (sub === "image" || sub === "picture") {
+    const rest = argv.slice(2);
+    const opts = {
+      model: flag(rest, "--model") || flag(rest, "-m") || cfg.imageModel, prompt: positionals(rest).join(" ") || flag(rest, "--prompt") || flag(rest, "-p"),
+      size: flag(rest, "--size"), steps: flag(rest, "--steps"), seed: flag(rest, "--seed"),
+      out: flag(rest, "--out") || flag(rest, "-o"), device: flag(rest, "--device"),
+    };
+    // Refuse a bad request before a first-use install that downloads gigabytes.
+    let m;
+    try { m = gen.checkImage(opts).m; } catch (e) { die(e.message); }
+    if (!gen.weightsPresent(m)) {
+      if (m.gated) console.log(`  ${c.accent("!")} ${c.dim(`${m.label} is ${m.gated}: https://huggingface.co/${m.hf}`)}`);
+      console.log(`  ${c.dim(`${m.label} weights are not downloaded yet — the first run fetches them from ${m.hf}`)}`);
+    }
+    await ensureInstalled(cfg, m, rest);
+    const spin = ui.spinner(`${m.label} · starting`);
+    const t0 = Date.now();
+    try {
+      const r = await gen.image(cfg, {
+        ...opts,
+        onEvent: (ev) => {
+          if (ev.event === "stage") spin.update(`${m.label} · ${ev.stage}${ev.step != null ? ` ${ev.step}/${ev.steps}` : ""} · ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+          if (ev.event === "info" && ev.device === "cpu") spin.update(`${m.label} · on the CPU — this will be very slow`);
+        },
+      });
+      spin.stop(`${c.green(ui.sym.ok)} ${r.file}`);
+      console.log(`  ${c.dim(`${r.width}x${r.height} · seed ${r.seed} · ${ui.fmtBytes(r.bytes)} · made in ${(r.ms / 1000).toFixed(1)}s · ${r.device || ""}`)}`);
+    } catch (e) {
+      spin.stop(`${c.red(ui.sym.fail)} ${e.message}`);
+      if (e.stderr) console.log(c.dim(e.stderr.split("\n").slice(-12).map((l) => "    " + l).join("\n")));
+      process.exitCode = 1;
+    }
     return;
   }
 
@@ -1369,19 +1459,22 @@ async function genCommand(cfg, argv) {
     const m = gen.byId(argv[2]);
     if (!m) die("unknown model");
     const kind = gen.kindOf(m);
-    saveConfig({ ...cfg, [{ tts: "ttsModel", video: "videoModel" }[kind] || "genModel"]: m.id });
-    console.log(`  ${c.green(ui.sym.ok)} default ${{ tts: "speech model", video: "video model" }[kind] || "generator"} ${c.accent(m.id)}`);
+    saveConfig({ ...cfg, [{ tts: "ttsModel", video: "videoModel", image: "imageModel" }[kind] || "genModel"]: m.id });
+    console.log(`  ${c.green(ui.sym.ok)} default ${{ tts: "speech model", video: "video model", image: "image model" }[kind] || "generator"} ${c.accent(m.id)}`);
     return;
   }
+
+  if (sub && !sub.startsWith("-") && !["list", "ls"].includes(sub)) die(`unknown command "gen ${sub}". Use: arcflare gen image, video, 3d, tts, setup, check, default or list`);
 
   // `arcflare gen` — the table, one section per kind.
   const rows = gen.status(cfg);
   const py = gen.findPython(cfg);
-  const defs = { "3d": cfg.genModel || gen.DEFAULT_MODEL, tts: cfg.ttsModel || gen.DEFAULT_TTS, video: cfg.videoModel || gen.DEFAULT_VIDEO };
+  const defs = { "3d": cfg.genModel || gen.DEFAULT_MODEL, tts: cfg.ttsModel || gen.DEFAULT_TTS, video: cfg.videoModel || gen.DEFAULT_VIDEO, image: cfg.imageModel || gen.DEFAULT_IMAGE };
   const w = Math.max(...rows.map((r) => r.id.length));
   const sections = [
     ["3d", "3D generation", "image → mesh", "arcflare gen 3d photo.png"],
     ["tts", "Speech", "text → .wav", 'arcflare gen tts "hello there"'],
+    ["image", "Pictures", "text → .png", 'arcflare gen image "a boat at sunrise"'],
     ["video", "Video", "text or image → .mp4", 'arcflare gen video "a boat at sunrise"'],
   ];
   for (const [kind, title, what, example] of sections) {
@@ -2333,7 +2426,7 @@ async function main() {
       const on = require("../lib/serve").specFor(cfg);
       console.log(`  n-gram speculation: ${on ? c.accent("on") : "off"} ${c.dim(`(--spec-type ${require("../lib/serve").SPEC_TYPE})`)}`);
       console.log(`  ${c.dim("Drafts tokens from text already in the conversation, with no extra model. Measured on Flint:")}`);
-      console.log(`  ${c.dim("+14% on code from the start, +45% once it has seen it, no change on fresh text. Models with their own")}`);
+      console.log(`  ${c.dim("+14% on code from the start, +45% once it has seen it, no change on fresh text.")}`);
       console.log(`  ${c.dim("Models with an MTP draft head (a mtp-*.gguf beside them, or built into the file) use that instead.")}`);
       return;
     }
@@ -2596,6 +2689,9 @@ async function main() {
       require("./arcflare-mcp.js").main(argv.slice(1));
       return;
     }
+
+    case "abliterate":
+      return abliterateCommand(cfg, argv);
 
     case "gen":
     case "generate":
