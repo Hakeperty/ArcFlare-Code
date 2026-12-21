@@ -214,6 +214,13 @@
           </div>
           <label class="dev-meta sub voice-label" for="phone-voice">The agent's voice on calls</label>
           <select id="phone-voice" class="model-select field-select"></select>
+          <div id="voice-describe-row" hidden>
+            <label class="dev-meta sub voice-label" for="voice-describe">Describe the voice</label>
+            <div class="hours-row">
+              <input id="voice-describe" type="text" maxlength="1000" placeholder="A calm, low voice with a British accent">
+              <button id="voice-describe-save" class="btn outline sm" type="button">Save</button>
+            </div>
+          </div>
           <div id="ringtone-row" class="hours-row" hidden>
             <p class="dev-meta ringtone-name">Check-in tone: <span id="ringtone-title"></span></p>
             <button id="ringtone-pick" class="btn outline sm" type="button">Change</button>
