@@ -675,8 +675,9 @@ def image_flux(spec, device):
     def load():
         need_access(spec["hf"])
         pipe = FluxPipeline.from_pretrained(spec["hf"], torch_dtype=torch.bfloat16)
-        # Its largest part is 23.8 GB, so a smaller card has to take it layer by layer.
-        place_pipeline(pipe, device, sequential_below=24)
+        # Its largest part is 23.8 GB and needs room to work in: with less free than that, it goes layer by layer.
+        tight = device.startswith("cuda") and torch.cuda.mem_get_info()[0] < 25e9
+        place_pipeline(pipe, device, sequential_below=float("inf") if tight else None)
         pipe.vae.enable_tiling()
         return pipe
 
@@ -730,7 +731,7 @@ def error_message(e):
         return str(e)
     msg = f"{type(e).__name__}: {e}"
     if "out of memory" in str(e).lower():
-        msg += " -- try a smaller model, a lower --octree (3D) a smaller --size (pictures and video) or fewer --frames (video), or close what else is on the GPU"
+        msg += " -- try a smaller model, a lower --octree (3D), a smaller --size (pictures and video) or fewer --frames (video), or close what else is on the GPU"
     return msg
 
 

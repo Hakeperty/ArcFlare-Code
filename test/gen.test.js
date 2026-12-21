@@ -466,6 +466,29 @@ test("worker: FLUX.1 schnell runs with its card's settings and writes the pictur
   assert.ok(fs.statSync(spec.out).size > 0);
 });
 
+test("worker: FLUX.1 schnell goes layer by layer when the card has too little free for its largest part", { skip: !PY && "no python3" }, () => {
+  const code = `
+import sys, types; sys.path.insert(0, sys.argv[1])
+import worker
+class Pipe:
+    vae = types.SimpleNamespace(enable_tiling=lambda: None)
+    def enable_sequential_cpu_offload(self): print("layers", file=sys.stderr)
+    def enable_model_cpu_offload(self): print("parts", file=sys.stderr)
+    def __call__(self, **kw): raise SystemExit
+free = float(sys.argv[2])
+cuda = types.SimpleNamespace(mem_get_info=lambda: (free * 1e9, 25.7e9), get_device_properties=lambda i: types.SimpleNamespace(total_memory=25.7e9))
+gen = lambda d: types.SimpleNamespace(manual_seed=lambda s: s)
+sys.modules["torch"] = types.SimpleNamespace(cuda=cuda, bfloat16="bf16", Generator=gen)
+sys.modules["diffusers"] = types.SimpleNamespace(FluxPipeline=types.SimpleNamespace(from_pretrained=lambda *a, **k: Pipe()))
+sys.modules["huggingface_hub"] = types.SimpleNamespace(hf_hub_download=lambda *a: None)
+worker.image_flux({"hf": "x/y", "steps": 4, "prompt": "p", "height": 64, "width": 64, "maxTokens": 256, "seed": 1}, "cuda")
+`;
+  const how = (free) => spawnSync(PY, ["-c", code, path.join(__dirname, "..", "lib", "gen"), String(free)],
+    { encoding: "utf8", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } }).stderr.trim();
+  assert.strictEqual(how(25.3), "parts");
+  assert.strictEqual(how(23), "layers");
+});
+
 test("worker: a model that wants a Hugging Face login says how to sign in", { skip: !PY && "no python3" }, () => {
   const { r, events } = runStubbed(imageSpec({ hf: "maker/gated-model" }));
   assert.notStrictEqual(r.status, 0);
