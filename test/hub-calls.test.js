@@ -129,6 +129,26 @@ test("what call_phone tells the agent: typed and heard answers, a decline messag
   assert.match(ended([{ who: "agent", text: "Hi" }, { who: "user", text: "ok", via: "voice" }]), /Heard: ok[\s\S]*sent no recording/);
 });
 
+test("the agent gets Whisper's text next to the phone's own once it is written", async () => {
+  const { callReport } = require("../lib/mcp/tools");
+  const dir = tmp();
+  let heard;
+  const box = new CallBox({ dir, transcribe: (files) => new Promise((resolve) => { heard = () => resolve(Object.fromEntries(files.map((f) => [f, /answer-1/.test(f) ? "Ship it on Friday." : "Deploy now? Ship it on Friday."]))); }) });
+  const { id } = box.start({ say: "Deploy now?" });
+  box.answer(id);
+  box.reply(id, "ship it on fire day");
+  box.hangUp(id, ["conversation.wav", "answer-1.wav"], true);
+  for (const name of ["conversation.wav", "answer-1.wav"]) box.audio(id, { name, offset: 0, data: b64("RIFF"), last: true });
+  await new Promise((r) => setImmediate(r));
+  const before = await box.wait(id, -1, 0);
+  assert.strictEqual(before.whispering, true);
+  assert.match(callReport(before), /Whisper is still writing down the recording: .*transcript\.json/);
+  heard();
+  const after = await box.wait(id, before.version, 1000);
+  assert.ok(!after.whispering);
+  assert.match(callReport(after), /Heard: ship it on fire day\n  \(Whisper heard: Ship it on Friday\.\)\nWhisper's text of the whole recording .*: Deploy now\? Ship it on Friday\./);
+});
+
 test("the computer speaks the agent's lines: the phone fetches each in parts, or speaks it itself when there is none", async () => {
   const said = [];
   let fail = false;

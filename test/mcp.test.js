@@ -573,6 +573,19 @@ test("call_phone hang_up stops waiting for recordings once the phone stops sendi
   } finally { local.callHub = real; }
 });
 
+test("call_phone waits for Whisper after the user hung up, and gives the agent its text", async () => {
+  const local = require("../lib/hub/local");
+  const real = local.callHub;
+  const ended = { id: "0123456789abcdef", status: "ended", why: "the user hung up", version: 7, saved: true, whispering: true, recordings: [], turns: [{ who: "agent", text: "Hi" }, { who: "user", text: "ok", via: "voice" }], folder: "/x" };
+  let polls = 0;
+  // Whisper works for longer than one wait: the call does not change until its text is there.
+  local.callHub = async (method) => (method === "POST" ? { id: ended.id } : ++polls < 4 ? ended : { ...ended, version: 8, whispering: undefined, whisper: "Okay, go ahead." });
+  try {
+    const res = await createServer({}).handle({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "call_phone", arguments: { say: "Hi" } } });
+    assert.match(res.result.content[0].text, /Whisper's text of the whole recording .*: Okay, go ahead\./);
+  } finally { local.callHub = real; }
+});
+
 test("two browser tools called at once share one browser launch", async () => {
   const { Browser } = require("../lib/mcp/browser");
   const b = new Browser();
