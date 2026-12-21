@@ -701,6 +701,7 @@ saved with the session. The newest 200 sessions are kept.
 | `/sessions` | Saved sessions for this folder |
 | `/undo [n]` | Revert the file edits of the last turn (or last n) |
 | `/context` | What the prompt costs, by part, against the window |
+| `/compact [what to keep]` | Summarise the older part of the conversation now, to make room |
 | `/init` | Write a starter `AGENTS.md` |
 | `/rc` · `/update` · `/report` | Remote control, updates, bug reports |
 | `/stats` · `/tools` · `/skills` · `/bye` | |

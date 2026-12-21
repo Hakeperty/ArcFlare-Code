@@ -306,3 +306,21 @@ test("text cut through the middle of an emoji is sent as valid text", async (t) 
   assert.doesNotMatch(raw.replace(/\\\\/g, ""), /\\ud[89a-f]/i, "no half of a pair is left");
   assert.strictEqual(JSON.parse(raw).messages.at(-1).content, "a tool wrote \ufffd, this is whole: 🎉 and this is code: \\ud83c");
 });
+
+test("/compact makes room before the window is full, and tells the model what to keep", async (t) => {
+  const f = await fake(t, (body) => isSummary(body) ? { content: "Task: the json flag." } : {});
+  const agent = f.agent({ nCtx: 65536 });
+  agent.loadConversation(history(2, 100));
+  assert.strictEqual(await agent.compactNow(), false, "nothing old enough yet");
+  assert.strictEqual(f.bodies.length, 0);
+
+  agent.loadConversation(history(40, 200, "add a --json flag"));
+  const before = ctxmod.totalTokens(agent.messages);
+  assert.strictEqual(await agent.compactNow("the port number"), true);
+  assert.ok(ctxmod.totalTokens(agent.messages) < before * 0.7);
+  assert.match(f.bodies[0].messages.at(-1).content, /kept in particular: the port number/);
+  assert.match(agent.messages[1].content, /^add a --json flag[\s\S]*Task: the json flag\./);
+  assertOrder(agent.messages);
+  assert.strictEqual(agent.busy, false);
+  assert.strictEqual((await agent.send("go on")).ok, true);
+});
