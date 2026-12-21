@@ -161,6 +161,22 @@ test("compaction explains what it did", () => {
   assert.ok(r.actions.every((a) => typeof a === "string"));
 });
 
+// Trimming to just under the limit put the next step over it again, and every trim rewrites early messages, which
+// makes llama.cpp read the whole conversation again.
+test("once the window is full, compaction is rare, not every step", () => {
+  let m = [{ role: "system", content: "sys" }, { role: "user", content: "go" }];
+  let compactions = 0;
+  for (let i = 0; i < 60; i++) {
+    m.push({ role: "assistant", content: "", tool_calls: [{ id: "t" + i, function: { name: "read_file", arguments: "{}" } }] });
+    m.push({ role: "tool", tool_call_id: "t" + i, content: "x".repeat(2000) });
+    const r = ctxmod.compact(m, 12000);
+    if (r.changed) compactions++;
+    m = r.messages;
+    assert.ok(ctxmod.totalTokens(m) <= 12000);
+  }
+  assert.ok(compactions >= 1 && compactions <= 12, `${compactions} compactions in 60 steps`);
+});
+
 test("token estimate is in a sane range", () => {
   const text = "const x = 1;\n".repeat(100); // 1300 chars
   const n = ctxmod.estimate(text);
