@@ -763,3 +763,12 @@ test("grep skips a named pipe in the folder instead of hanging on it", { skip: p
     assert.match(await tools.makeExecutor({ cwd: d })("grep", { pattern: "needle" }), /a\.txt:1/);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
+
+// Each part of the bar was rounded and drawn on its own, so a full window ran past the end of the line.
+test("the /context bar is one width whether the window is empty, full or overfull", () => {
+  const { contextBar } = require("../lib/agent/run");
+  const cells = (conversation, window = 8000) =>
+    (contextBar({ system: 400, notes: 300, skills: 100, mcp: 50, tools: 900, conversation, window }, 32).split("\n")[0].match(/[█░]/g) || []).length;
+  for (const n of [0, 2000, 6250, 7000, 14000, 90000]) assert.strictEqual(cells(n), 32, `conversation of ${n}`);
+  assert.match(contextBar({ system: 0, notes: 0, skills: 0, mcp: 0, tools: 0, conversation: 16000, window: 8000 }), /200%/);
+});
