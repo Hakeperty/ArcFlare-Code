@@ -131,11 +131,22 @@ test("fit agrees with the website's thresholds", () => {
   assert.strictEqual(hub.fit({ vram: "varies" }, 8), "unknown");
 });
 
+test("every model the bundled list says ArcFlare runs has an install command, and generators are ones the CLI has", () => {
+  const gen = require("../lib/gen");
+  for (const m of JSON.parse(fs.readFileSync(hub.SNAPSHOT, "utf8")).models.filter((x) => x.runnable)) {
+    const plan = hub.installPlan(m);
+    assert.notStrictEqual(plan.kind, "none", `${m.slug}: ${m.run}`);
+    if (plan.kind === "gen") assert.ok(gen.byId(plan.id), `${m.slug}: no generator "${plan.id}"`);
+  }
+});
+
 test("install plans come only from commands the CLI really has", () => {
   assert.deepStrictEqual(hub.installPlan({ run: "arcflare pull unsloth/Qwen3-8B-GGUF:Q4_K_M", runnable: true }).argv,
     ["pull", "unsloth/Qwen3-8B-GGUF:Q4_K_M"]);
   assert.deepStrictEqual(hub.installPlan({ run: 'arcflare gen tts "Hello" -m kokoro', runnable: true }).argv,
     ["gen", "setup", "kokoro"]);
+  assert.deepStrictEqual(hub.installPlan({ slug: "flux.1-schnell", run: 'arcflare gen image "a boat"', runnable: true }).argv,
+    ["gen", "setup", "flux.1-schnell"]);
   assert.strictEqual(hub.installPlan({ run: "arcflare run qwen2.5", runnable: false }).kind, "none",
     "a placeholder command from the early catalogue is not run");
 });
