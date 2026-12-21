@@ -207,7 +207,7 @@ test("the first request and the current one survive any compaction", () => {
 test("dropped turns are replaced by a summary the model writes", async (t) => {
   const f = await fake(t, (body) => isSummary(body) ? { content: "Task: the json flag. Files: list.js changed." } : {});
   const agent = f.agent({ nCtx: 12288 });
-  agent.loadConversation(history(90, 400, "add a --json flag"));
+  agent.loadConversation(history(60, 640, "add a --json flag"));
   assert.strictEqual((await agent.send("next one")).ok, true);
 
   assert.strictEqual(f.bodies.length, 2);
@@ -233,7 +233,7 @@ test("a second compaction replaces the summary instead of adding another", async
   let n = 0;
   const f = await fake(t, (body) => isSummary(body) ? { content: `summary number ${++n}` } : {});
   const agent = f.agent({ nCtx: 12288 });
-  agent.loadConversation(history(90, 400, "add a --json flag"));
+  agent.loadConversation(history(60, 640, "add a --json flag"));
   await agent.send("one");
   agent.messages.push(...history(25, 200, "more"));
   await agent.send("two");
@@ -250,7 +250,7 @@ test("when the model cannot write a summary, a plain one says what was asked and
   for (const broken of [{ status: 500, error: { message: "out of memory" } }, { content: "" }]) {
     const f = await fake(t, (body) => isSummary(body) ? broken : {});
     const agent = f.agent({ nCtx: 12288 });
-    const h = history(90, 400, "add a --json flag");
+    const h = history(60, 640, "add a --json flag");
     h[1].tool_calls[0].function = { name: "edit_file", arguments: '{"path":"lib/list.js","old_string":"a","new_string":"b"}' };
     h[5].tool_calls[0].function = { name: "bash", arguments: '{"command":"npm test"}' };
     agent.loadConversation(h);
@@ -273,7 +273,7 @@ test("Ctrl+C while the summary is written stops the turn and leaves a sound conv
     return {};
   });
   agent = f.agent({ nCtx: 12288 });
-  agent.loadConversation(history(90, 400, "add a --json flag"));
+  agent.loadConversation(history(60, 640, "add a --json flag"));
   const r = await agent.send("next one");
   assert.strictEqual(r.aborted, true);
   assert.strictEqual(f.bodies.length, 1, "nothing more is asked");
