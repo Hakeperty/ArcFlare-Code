@@ -313,3 +313,18 @@ test("a damaged agent link opens the agent list", { skip }, async (t) => {
   await page.locator("#view-dashboard").waitFor({ state: "visible" });
   assert.deepStrictEqual(errors, []);
 });
+
+test("logging out says Signed out, also when a dropped connection was being checked", { skip }, async (t) => {
+  const { page } = await phone(t);
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let asked = false;
+  await page.route("**/api/me", async (route) => { asked = true; await gate; await route.fulfill({ status: 401, contentType: "application/json", body: '{"error":"Not signed in"}' }); });
+  await page.evaluate(() => { for (const s of Object.values(state.streams)) s.es.onerror(); });
+  await until(() => asked, "the page never checked its session");
+  await page.evaluate(() => logout());
+  release();
+  await new Promise((r) => setTimeout(r, 300));
+  assert.match(await page.textContent("#view-login"), /Signed out\./);
+  assert.doesNotMatch(await page.textContent("#view-login"), /Your session ended/);
+});
