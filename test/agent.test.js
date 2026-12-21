@@ -125,6 +125,25 @@ test("an ordinary shell command still runs", async () => {
   assert.match(out, /arcflare-ok/);
 });
 
+test("a command that fails after printing something is marked as failed, not passed", async () => {
+  const { renderEvent } = require("../lib/agent/run");
+  const ui = require("../lib/ui");
+  const exec = tools.makeExecutor({ cwd: os.tmpdir() });
+  const mark = async (command, more) => {
+    const out = await exec("bash", { command, ...more });
+    const real = process.stdout.write;
+    let drawn = "";
+    process.stdout.write = (s) => { drawn += s; return true; };
+    try { renderEvent({ type: "tool_result", name: "bash", out }, {}); } finally { process.stdout.write = real; }
+    return drawn.replace(/\x1b\[[0-9;]*m/g, "").trim()[0];
+  };
+  assert.strictEqual(await mark("echo building; exit 2"), ui.sym.warn);
+  assert.strictEqual(await mark("exit 3"), ui.sym.warn);
+  assert.strictEqual(await mark("echo waiting; sleep 5", { timeout_ms: 200 }), ui.sym.warn);
+  assert.strictEqual(await mark("echo ok"), ui.sym.ok);
+  assert.strictEqual(await mark("echo start; echo 'saw [exit 2] in the log'"), ui.sym.ok);
+});
+
 test("a declined approval blocks the command", async () => {
   const exec = tools.makeExecutor({ cwd: os.tmpdir(), approve: async () => false });
   const out = await exec("bash", { command: "echo should-not-run" });
