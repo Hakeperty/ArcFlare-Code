@@ -288,3 +288,21 @@ test("a prompt too big to be read again gets the plain summary without a failed 
   assert.strictEqual(f.bodies.length, 1);
   assert.match(agent.messages[1].content, /^add a --json flag\n\n\[/);
 });
+
+// llama-server answers half an emoji with a JSON parse error, and since the text stays in the conversation, so does
+// every request after it.
+test("text cut through the middle of an emoji is sent as valid text", async (t) => {
+  let raw = "";
+  const server = http.createServer((req, res) => {
+    req.setEncoding("utf8").on("data", (d) => (raw += d)).on("end", () => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "ok" } }] })}\n\n`);
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const agent = new Agent({ port: server.address().port, model: "m", cwd: os.tmpdir() });
+  await agent.send("a tool wrote 🎉".slice(0, -1) + ", this is whole: 🎉 and this is code: \\ud83c");
+  assert.doesNotMatch(raw.replace(/\\\\/g, ""), /\\ud[89a-f]/i, "no half of a pair is left");
+  assert.strictEqual(JSON.parse(raw).messages.at(-1).content, "a tool wrote \ufffd, this is whole: 🎉 and this is code: \\ud83c");
+});
