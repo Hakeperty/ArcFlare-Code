@@ -240,9 +240,12 @@ def main(spec):
     device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
     try:
         model.to(device)
-    except torch.OutOfMemoryError:
+    except RuntimeError as e:   # torch.OutOfMemoryError on CUDA, a plain RuntimeError on a Mac
+        if "out of memory" not in str(e).lower():
+            raise
         model.to("cpu")
-        torch.cuda.empty_cache()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
         device = "cpu"
     emit("info", device=device)
     with torch.no_grad():

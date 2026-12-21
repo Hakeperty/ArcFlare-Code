@@ -1106,8 +1106,12 @@ async function abliterateCommand(cfg, argv) {
       .map((m) => ({ label: m.name, hint: `${m.defaultSize} ${ui.sym.dot} ${m.license}`, value: m.slug })));
     if (!name) return;
   }
+  const quantizer = abl.findQuantizer(engine.findServer(cfg.llamaServer, cfg.backend));
   let pick;
-  try { pick = abl.resolve(name, data.models); } catch (e) { die(e.message); }
+  try {
+    pick = abl.resolve(name, data.models);
+    abl.plan(pick.repo, { quant, quantizer });
+  } catch (e) { die(e.message); }
   console.log(`\n  ${c.bold("Abliterate")} ${c.accent(pick.repo)}\n`);
   for (const l of [
     "This makes a copy of the model with its refusals removed. The original model is not changed.",
@@ -1128,14 +1132,14 @@ async function abliterateCommand(cfg, argv) {
       if (!gen.installed(abl.ENV)) die(`setup did not finish: ${(check.problems || []).join("; ")}`);
     } catch (e) { die(e.message); }
   }
-  const quantizer = abl.findQuantizer(engine.findServer(cfg.llamaServer, cfg.backend));
   if (!quantizer) console.log(`  ${c.dim("this engine has no llama-quantize, so the copy will be Q8_0 (arcflare engine install adds it)")}`);
   const spin = ui.spinner("starting");
   try {
     const r = await abl.abliterate(cfg, { repo: pick.repo, quant, quantizer, onStage: (s) => spin.update(s) });
     spin.stop(`${c.green(ui.sym.ok)} refused ${r.before} of ${r.of} test requests before, ${r.after} after`);
     console.log(`    ${c.dim(r.file)}`);
-    console.log(`  ${c.dim("Only refusals were counted. How well it does everything else was not tested.")}`);
+    console.log(`  ${c.dim("Refusals are counted by their wording. How well it does everything else was not tested.")}`);
+    console.log(`  ${c.dim(`the original weights stay in ${path.join(gen.HF_CACHE, "models--" + pick.repo.replace("/", "--"))}: delete them if you need the space`)}`);
     console.log(`  ${c.dim("next:")} ${c.accent(`arcflare run ${path.basename(r.file, ".gguf")}`)}`);
   } catch (e) {
     spin.stop(`${c.red(ui.sym.fail)} ${e.message}`);
