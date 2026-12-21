@@ -194,13 +194,16 @@ pump(2.5)
 for k in [b"\x1b[B", b"\r"] + [b"\x1b[B"]*5 + [b"\r", b"\x1b[B", b"\r"]:
     os.write(fd, k); pump(0.8)
 for k in [b"\x1b", b"\x1b", b"\x1b"]:
-    os.write(fd, k); pump(0.8)
+    try: os.write(fd, k)
+    except OSError: break  # the menu has closed; macOS refuses the write, Linux does not
+    pump(0.8)
 try: os.kill(pid, 15)
 except OSError: pass
 sys.stdout.write(out.decode("utf8", "replace"))
 `);
   const r = spawnSync("python3", [drive, process.execPath, path.join(__dirname, "..", "bin", "arcflare.js"), "store"],
     { env: { ...process.env, HOME: d, USERPROFILE: d, ARCFLARE_HOME: home, NO_COLOR: "1", NODE_OPTIONS: "--require " + preload }, encoding: "utf8", timeout: 60000 });
+  assert.strictEqual(r.status, 0, r.stderr);
   assert.match(r.stdout, /ENOSPC: no space left on device/);
   assert.doesNotMatch(r.stdout, /\n\s+at .*store\.js/, "no stack trace");
   assert.ok(JSON.parse(fs.readFileSync(path.join(home, "mcp.json"), "utf8")).mcpServers.memory, "the server is still listed");
