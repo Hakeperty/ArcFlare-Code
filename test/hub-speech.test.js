@@ -51,3 +51,35 @@ test("whisper stops the voice worker first and a failure is logged, not hidden",
   assert.ok(p.stops >= 1);
   assert.match(logs.join("\n"), /whisper failed/);
 });
+
+test("a speech model that hangs is stopped, and the lines after it are spoken", async (t) => {
+  const fs = require("fs"), os = require("os"), path = require("path");
+  const { ResidentPool } = require("../lib/gen/resident");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-hang-"));
+  // A stand-in worker: it never answers its first job, and answers every job after a restart.
+  const worker = path.join(dir, "worker.js"), hung = path.join(dir, "hung"), log = path.join(dir, "log");
+  fs.writeFileSync(worker, `const fs = require("fs");
+    console.log('{"event":"ready"}');
+    require("readline").createInterface({ input: process.stdin }).on("line", (l) => {
+      const { id, spec } = JSON.parse(l);
+      if (!spec) return;
+      fs.appendFileSync(${JSON.stringify(log)}, spec.text + "\\n");
+      if (!fs.existsSync(${JSON.stringify(hung)})) return fs.writeFileSync(${JSON.stringify(hung)}, "");
+      console.log(JSON.stringify({ event: "done", job: id }));
+    });`);
+  const real = new ResidentPool({ worker });
+  t.after(() => { real.stopAll(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const gen = { speak: (cfg, o) => o.runner(process.execPath, { text: o.text }, { signal: o.signal }) };
+  const sp = createSpeech({ cfg: {}, getVoice: () => ({ model: "m" }), gen, pool: real, log() {}, warmMs: 1500 });
+  const warm = sp.warm();   // hangs
+  const gone = new AbortController();
+  const late = sp.synth("a line its call gave up on", "a.wav", gone.signal);
+  gone.abort();
+  const next = sp.synth("the next call", "b.wav");
+  const timer = setTimeout(() => {}, 20000);   // the queue's own timers do not keep Node running
+  await warm;
+  await assert.rejects(late, /gave up/);
+  assert.strictEqual(await next, true);
+  clearTimeout(timer);
+  assert.deepStrictEqual(fs.readFileSync(log, "utf8").trim().split("\n"), ["Hello.", "the next call"], "the abandoned line never reaches the model");
+});
