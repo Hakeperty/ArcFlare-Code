@@ -217,7 +217,7 @@ function PhoneRegistry() {
   this.add = async (name) => {
     const tool = (n) => ({ name: n, inputSchema: { type: "object", properties: { say: { type: "string" }, call_id: { type: "string" } } } });
     this.servers.set(name, {
-      tools: [tool("call_phone"), tool("notify_phone"), tool("ask_phone"), tool("now")],
+      tools: [tool("call_phone"), tool("call_phone_check"), tool("call_phone_emergency"), tool("notify_phone"), tool("ask_phone"), tool("now")],
       async call(t, args, timeoutMs) { reg.calls.push({ t, timeoutMs }); return { content: [{ type: "text", text: "ok" }] }; },
       stop() {},
     });
@@ -240,17 +240,19 @@ test("an AI on the phone can ring, notify or ask that phone at most 3 times a mi
   t.mock.method(Date, "now", () => now);
   await mcp.setEnabled("clock", true);
   await mcp.callTool("clock", "call_phone", { say: "hi" });
-  await mcp.callTool("clock", "call_phone", { say: "go on", call_id: "c1" });   // the same call's next turn rings nothing
+  for (const tool of ["call_phone", "call_phone_check", "call_phone_emergency"]) {
+    await mcp.callTool("clock", tool, { say: "go on", call_id: "c1" });   // the same call's next turn rings nothing
+  }
   await mcp.callTool("clock", "notify_phone", {});
   await mcp.callTool("clock", "ask_phone", {});
-  for (const tool of ["call_phone", "notify_phone", "ask_phone"]) {
+  for (const tool of ["call_phone", "call_phone_check", "call_phone_emergency", "notify_phone", "ask_phone"]) {
     await assert.rejects(mcp.callTool("clock", tool, { say: "again" }), (e) => e.status === 429, tool);
   }
   await mcp.callTool("clock", "now", {});   // other tools are not held back
-  assert.strictEqual(mcp.reg.calls.length, 5);
+  assert.strictEqual(mcp.reg.calls.length, 7);
   now += 61000;
   await mcp.callTool("clock", "call_phone", { say: "later" });
-  assert.strictEqual(mcp.reg.calls.length, 6);
+  assert.strictEqual(mcp.reg.calls.length, 8);
 });
 
 test("ArcFlare's phone tools are a built-in server: off at first, and on they reach the hub with its own token", async () => {
@@ -279,7 +281,7 @@ test("ArcFlare's phone tools are a built-in server: off at first, and on they re
     assert.deepStrictEqual(await mcp.phoneTools(), []);
     assert.strictEqual((await mcp.setEnabled("arcflare-phone", true)).status, "on");
     const tools = await mcp.phoneTools();
-    for (const n of ["ask_phone", "notify_phone", "call_phone"]) assert.ok(tools.some((t) => t.server === "arcflare-phone" && t.name === n), n);
+    for (const n of ["ask_phone", "notify_phone", "call_phone", "call_phone_check", "call_phone_emergency"]) assert.ok(tools.some((t) => t.server === "arcflare-phone" && t.name === n), n);
     const r = await mcp.callTool("arcflare-phone", "notify_phone", { title: "Build done" });
     assert.deepStrictEqual(r, { text: "sent", isError: false, truncated: false });
     assert.deepStrictEqual(got, [{ url: "/api/local/notify", auth: "Bearer " + token, body: { title: "Build done", body: "" } }]);
