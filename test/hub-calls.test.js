@@ -329,3 +329,15 @@ test("an emergency call rings through mute and hours with its own kind; a check 
   box.end(id);
   assert.throws(() => box.start({ say: "x", kind: "urgent" }), /check or emergency/);
 });
+
+test("a scheduled emergency call is still one after a restart, so it rings while calls are muted", async () => {
+  const dir = tmp();
+  const before = new CallBox({ dir });
+  before.schedule({ say: "The backup disk is full.", kind: "emergency", at: new Date(Date.now() + 150).toISOString() });
+  for (const t of before.timers.values()) clearTimeout(t);   // the hub stops before it rings
+  const after = new CallBox({ dir, allows: () => ({ ring: false, why: "calls are muted" }) });
+  await new Promise((r) => setTimeout(r, 300));
+  const cur = after.current();
+  assert.deepStrictEqual([cur && cur.status, cur && cur.kind], ["ringing", "emergency"]);
+  after.end(cur.id);
+});
