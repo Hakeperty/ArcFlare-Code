@@ -8,8 +8,9 @@ Last checked: 2026-12-21 (sections 1, 2 and 7).
 The version and `release-notes/1.5.0.md` are ready on `claude/clever-ptolemy-hwepiz`. Merging it to main publishes the
 release. Merge this repo before the desktop app, whose release build takes the engine from this main.
 
-Owner to decide first: `arcflare engine lmruntime` reads LM Studio's private settings and starts the server in its
-folder. LM Studio's App Terms (read 2026-12-21) allow integration only "through Company published interfaces".
+`arcflare engine lmruntime` ships in it: the owner said to keep it on 2026-12-21, knowing that it reads LM Studio's
+private settings and that LM Studio's App Terms allow integration only "through Company published interfaces". If LM
+Studio objects, remove it together with its post and its row on the commands page.
 
 ## 2. Not tried on real hardware
 
