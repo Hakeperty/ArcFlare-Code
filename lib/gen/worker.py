@@ -108,6 +108,7 @@ FAMILY_IMPORTS = {
     "chatterbox": ["chatterbox.tts"],
     "voxcpm": ["voxcpm", "soundfile"],
     "outetts": ["outetts"],
+    "whisper": ["transformers", "librosa", "soundfile"],
     "wan-ti2v": ["diffusers", "cv2"],
     "cogvideox": ["diffusers", "cv2"],
 }
@@ -118,9 +119,10 @@ def do_check(spec):
     problems = []
     if not info.get("torch"):
         problems.append("torch is not installed: " + info.get("error", ""))
-    elif info.get("device") == "cpu":
-        problems.append("torch sees no GPU -- generation will run on the CPU and take many minutes")
     family = spec.get("family")
+    if info.get("torch") and info.get("device") == "cpu":
+        problems.append("torch sees no GPU -- " + ("Whisper needs one, so its weights were not downloaded" if family == "whisper"
+                        else "generation will run on the CPU and take many minutes"))
     imports = {}
     for mod in FAMILY_IMPORTS.get(family, []):
         try:

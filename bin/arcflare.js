@@ -1166,8 +1166,9 @@ async function genCommand(cfg, argv) {
   }
 
   if (sub === "setup" || sub === "install") {
-    const m = gen.byId(positionals(argv.slice(2))[0]);
-    if (!m) die(`unknown model. Known: ${gen.MODELS.map((x) => x.id).join(", ")}`);
+    const name = positionals(argv.slice(2))[0];
+    const m = gen.byId(name) || (/^whisper/i.test(name) ? gen.WHISPER : null);
+    if (!m) die(`unknown model. Known: ${[...gen.MODELS, gen.WHISPER].map((x) => x.id).join(", ")}`);
     console.log(`\n  ${c.bold("Setting up")} ${c.accent(m.label)}\n`);
     let r;
     try {
@@ -1189,7 +1190,8 @@ async function genCommand(cfg, argv) {
       console.log(`    arcflare gen setup ${m.id} --torch cpu    ${c.dim("no GPU (slow)")}`);
       console.log(`    arcflare gen setup ${m.id} --torch-from <python>  ${c.dim("borrow GPU torch from another env (AMD on Windows)")}`);
     }
-    if (ch.ok) {
+    if (ch.ok && m === gen.WHISPER) console.log(`\n  ${c.green(ui.sym.ok)} ready ${c.dim("— the hub uses it after each call from an agent")}`);
+    else if (ch.ok) {
       const example = { tts: `arcflare gen tts "hello there" -m ${m.id}`, video: `arcflare gen video "a boat at sunrise" -m ${m.id}`,
         "3d": `arcflare gen 3d photo.png -m ${m.id}` }[gen.kindOf(m)];
       console.log(`\n  ${c.green(ui.sym.ok)} ready — ${c.accent(example)}`);
@@ -1396,6 +1398,12 @@ async function genCommand(cfg, argv) {
     }
     console.log(`\n  ${c.dim("setup:")} arcflare gen setup ${defs[kind]}   ${c.dim("· run:")} ${example}`);
   }
+  const wh = gen.WHISPER;
+  const heard = gen.installed(wh) && gen.weightsPresent(wh) && gen.findPython(cfg, wh);
+  console.log(`\n  ${c.bold("Speech to text")} ${c.dim("recording of a call → text, after the call")}\n`);
+  console.log(`  ${heard ? c.green(ui.sym.ok) : c.dim(ui.sym.dot)} ${wh.id.padEnd(w)}  ${c.dim(`${wh.params.padEnd(5)} ${`~${wh.vram} GB`.padEnd(20)} ${heard ? "ready" : `not installed (${wh.download} download)`}`)}`);
+  console.log(`    ${c.dim(wh.note)}`);
+  console.log(`\n  ${c.dim("setup:")} arcflare gen setup ${wh.id}`);
   console.log(`\n  ${c.dim("python")} ${py ? c.dim(py.path) : c.dim("none yet")} ${c.dim("· speech models keep their own envs in ~/.arcflare/gen/envs")}\n`);
 }
 

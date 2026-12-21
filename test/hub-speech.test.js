@@ -31,10 +31,22 @@ test("speech jobs run one at a time, and the voice's tone and language reach the
   assert.deepStrictEqual([seen[0].instruct, seen[0].lang], ["soft", "English"]);
 });
 
+// lib/gen with Whisper set up on this computer; `over` takes a part of it away.
+const whisperGen = (over) => ({ WHISPER: { hf: "openai/whisper-large-v3" }, findPython: () => ({ path: process.execPath }), installed: () => true, weightsPresent: () => true, workerEnv: () => process.env, ...over });
+
+test("without Whisper on this computer nothing is run or downloaded, and the call keeps the phone's own text", async () => {
+  for (const missing of [{ findPython: () => null }, { installed: () => false }, { weightsPresent: () => false }]) {
+    const p = pool();
+    const sp = createSpeech({ cfg: {}, getVoice: () => ({ model: "m" }), gen: whisperGen({ ...missing, speak: async () => assert.fail("nothing was stopped, so nothing is loaded again") }), pool: p, log: assert.fail });
+    assert.deepStrictEqual(await sp.transcribe(["a.wav"]), {});
+    assert.strictEqual(p.stops, 0, "the voice stays loaded");
+  }
+});
+
 test("whisper stops the voice worker first and a failure is logged, not hidden", async () => {
   const logs = [], p = pool();
-  const sp = createSpeech({ cfg: {}, getVoice: () => null, gen: {}, pool: p, log: (m) => logs.push(m), settleMs: 0, python: process.execPath });
   // node run as "python" on a script that is not whisper's: it exits with an error and prints no result
+  const sp = createSpeech({ cfg: {}, getVoice: () => null, gen: whisperGen(), pool: p, log: (m) => logs.push(m), settleMs: 0 });
   await assert.rejects(sp.transcribe(["/no/such/file.wav"]));
   assert.ok(p.stops >= 1);
   assert.match(logs.join("\n"), /whisper failed/);

@@ -998,6 +998,11 @@ without the clip's transcript. The worker measures the file it wrote, and a
 
 The machine server exposes it as `generate_speech`.
 
+**What was said on a call.** `arcflare gen setup whisper-large-v3` puts Whisper
+large-v3 (Apache-2.0, 3.1 GB, needs a GPU) on this computer. After a call from an
+agent it writes down the recording again, next to what the phone heard. Nothing is
+downloaded without that command, and calls work without it.
+
 **Resident workers.** A long-lived program (the desktop app) runs the worker
 as `worker.py --serve` through `lib/gen/resident.js`: one process per
 environment, jobs as JSON lines, the last model kept loaded so the next
