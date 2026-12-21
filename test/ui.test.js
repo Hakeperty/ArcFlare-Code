@@ -155,3 +155,9 @@ test("notes are separated without colour too", async () => {
   if (!ui.useColor) assert.ok(out.includes("- 30.4 GB"));
   else assert.ok(out.includes("30.4 GB"));
 });
+
+test("durations never show 60 seconds", () => {
+  const { fmtDuration } = require("../lib/fit");
+  assert.deepStrictEqual([59940, 59960, 119600, 124000].map(ui.fmtMs), ["59.9s", "1m 00s", "2m 00s", "2m 04s"]);
+  assert.deepStrictEqual([59940, 59960, 119600, 124000].map(fmtDuration), ["59.9 s", "1m 00s", "2m 00s", "2m 04s"]);
+});
