@@ -606,3 +606,10 @@ test("smoke with a bad ready_log pattern starts nothing", async () => {
   assert.match(res.result.content[0].text, /bad ready_log/);
   assert.strictEqual(s.procs.list().length, 0, "no process left behind");
 });
+
+test("only the check-in tools say that mute stops them: an emergency call rings anyway", () => {
+  const says = (name) => createServer({}).list().find((t) => t.name === name).description;
+  for (const n of ["call_phone", "call_phone_check"]) assert.match(says(n), /Fails at once when the user muted calls/);
+  assert.match(says("call_phone_emergency"), /even when calls are muted/);
+  assert.doesNotMatch(says("call_phone_emergency"), /Fails at once/);
+});
