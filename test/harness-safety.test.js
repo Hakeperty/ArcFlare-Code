@@ -18,6 +18,7 @@ test("a // or a ,} inside a string value is not treated as a comment or trailing
 });
 
 test("a string ending in an escaped backslash does not swallow the next value", () => {
+  assert.deepStrictEqual(harness.parseJsonc('\uFEFF{"a":1}'), { a: 1 }, "a byte-order mark first");
   const v = harness.parseJsonc('{"p":"C:\\\\dir\\\\","u":"http://a.b/c"}');
   assert.deepStrictEqual(v, { p: "C:\\dir\\", u: "http://a.b/c" });
 });
@@ -165,6 +166,25 @@ test("an empty or whitespace-only mcp.json counts as empty, not as unreadable", 
   fs.rmSync(d, { recursive: true, force: true });
 });
 
+test("an mcp.json saved with a byte-order mark still works for the agent, the phone hub, the store and mcp --install", () => {
+  const d = tmpdir("mcp-bom");
+  const home = path.join(d, ".arcflare");
+  fs.mkdirSync(home);
+  const f = path.join(home, "mcp.json");
+  const save = () => fs.writeFileSync(f, '\uFEFF{"mcpServers":{"mine":{"command":"x"}}}');
+  save();
+  assert.ok(require("../lib/agent/mcp").loadMcpConfig(d).servers.mine);
+  assert.ok(require("../lib/hub/mcphub").loadHomeConfig({ home, userHome: d }).servers.mine);
+  require("../lib/store").addMcp({ id: "e", name: "E", command: "npx", args: ["e"] }, { home });
+  assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(f, "utf8")).mcpServers), ["mine", "e"]);
+  save();
+  const r = spawnSync(process.execPath, [path.join(__dirname, "..", "bin", "arcflare.js"), "mcp", "--install", "--yes"],
+    { env: { ...process.env, HOME: d, USERPROFILE: d, ARCFLARE_HOME: home, NO_COLOR: "1" }, encoding: "utf8" });
+  assert.strictEqual(r.status, 0, r.stderr + r.stdout);
+  assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(f, "utf8")).mcpServers), ["mine", "arcflare"]);
+  fs.rmSync(d, { recursive: true, force: true });
+});
+
 test("the store menu prints why a server could not be removed instead of crashing", { skip: process.platform === "win32" || spawnSync("python3", ["-V"]).error ? "needs python3 and a pty" : false }, () => {
   const store = require("../lib/store");
   const d = tmpdir("menu-rm");
@@ -194,13 +214,16 @@ pump(2.5)
 for k in [b"\x1b[B", b"\r"] + [b"\x1b[B"]*5 + [b"\r", b"\x1b[B", b"\r"]:
     os.write(fd, k); pump(0.8)
 for k in [b"\x1b", b"\x1b", b"\x1b"]:
-    os.write(fd, k); pump(0.8)
+    try: os.write(fd, k)
+    except OSError: break  # the menu has closed; macOS refuses the write, Linux does not
+    pump(0.8)
 try: os.kill(pid, 15)
 except OSError: pass
 sys.stdout.write(out.decode("utf8", "replace"))
 `);
   const r = spawnSync("python3", [drive, process.execPath, path.join(__dirname, "..", "bin", "arcflare.js"), "store"],
     { env: { ...process.env, HOME: d, USERPROFILE: d, ARCFLARE_HOME: home, NO_COLOR: "1", NODE_OPTIONS: "--require " + preload }, encoding: "utf8", timeout: 60000 });
+  assert.strictEqual(r.status, 0, r.stderr);
   assert.match(r.stdout, /ENOSPC: no space left on device/);
   assert.doesNotMatch(r.stdout, /\n\s+at .*store\.js/, "no stack trace");
   assert.ok(JSON.parse(fs.readFileSync(path.join(home, "mcp.json"), "utf8")).mcpServers.memory, "the server is still listed");

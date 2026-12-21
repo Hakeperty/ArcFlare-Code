@@ -845,7 +845,7 @@ async function installMcp(cfg, argv) {
   let json = {};
   let seeded = null;
   let raw = "";
-  try { raw = fs.readFileSync(file, "utf8"); json = JSON.parse(raw); }
+  try { raw = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""); json = JSON.parse(raw); }
   catch (e) {
     // A file that is there but unreadable or not valid JSON is the user's: refuse, never replace it.
     // Empty or whitespace-only (what a full disk left behind) holds nothing to lose, so it counts as missing.
