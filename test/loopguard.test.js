@@ -62,6 +62,23 @@ test("a list of similar lines is not a loop", () => {
   assert.strictEqual(stream(w, lines + "\n"), null);
 });
 
+// Code drafted in the thinking says the same line many times over. Counting repeats alone took 58 of the 199 longer
+// files in this repository for a loop.
+test("a file drafted in the thinking is not a loop, however often it says return null", () => {
+  const code = Array.from({ length: 40 }, (_, i) =>
+    `function part${i}(input) {\n  if (!input) {\n    return null;\n  } else {\n    return input.map((x) => x.field${i});\n  }\n}\n`).join("\n");
+  assert.strictEqual(stream(new ThinkWatch(), code), null);
+});
+
+test("a long way round to the same thoughts is still a loop", () => {
+  const round = ["The parser reads one token at a time from the list.", "Then the error must come from the lexer instead.",
+    "But the lexer was checked and it returns the right thing.", "So maybe the parser is wrong after all.",
+    "Let me look at the parser from the start again.", "It calls next and compares the kind."].join(" ") + " ";
+  const hit = stream(new ThinkWatch(), "I will find the bug first. " + round.repeat(6));
+  assert.ok(hit);
+  assert.ok(hit.chars < round.length * 4.5, `cut in the fourth or fifth round, after ${hit.chars} characters`);
+});
+
 test("padding is not a loop", () => {
   assert.strictEqual(periodicTail("thinking" + ".".repeat(300)), "");
   assert.strictEqual(periodicTail("a b c " + "- - - - ".repeat(40)), "");
