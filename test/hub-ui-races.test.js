@@ -301,6 +301,14 @@ test("a double tap on Sign in is one attempt", { skip }, async (t) => {
   await page.locator("#login-error", { hasText: /\w/ }).waitFor();
   assert.strictEqual(tries, 1);
   assert.strictEqual(await page.isEnabled("#login-form button[type=submit]"), true, "the next try is possible");
+  // The connection stalls: no answer comes, and after a while the button works again.
+  await page.unroute("**/api/login");
+  await page.route("**/api/login", () => {});
+  await page.clock.install();
+  await page.click("#login-form button[type=submit]");
+  assert.strictEqual(await page.isEnabled("#login-form button[type=submit]"), false);
+  await page.clock.runFor(10500);
+  assert.strictEqual(await page.isEnabled("#login-form button[type=submit]"), true, "a stalled try does not lock the button");
 });
 
 test("a damaged agent link opens the agent list", { skip }, async (t) => {
