@@ -1,6 +1,6 @@
 // Tests for the loop guard: thinking that repeats is cut and the step asked
-// again without thinking, and a look asked a third time with nothing changed is
-// answered without running it. Just as important: ordinary thinking, and
+// again without thinking, and a look that brings the same result a third time is
+// answered in one line. Just as important: ordinary thinking, and
 // ordinary repeated work, are left alone.
 
 const test = require("node:test");
@@ -117,45 +117,47 @@ test("argument order does not make a different call", () => {
   assert.notStrictEqual(callKey("grep", { opts: { a: 1 } }), callKey("grep", { opts: { a: 2 } }));
 });
 
-test("a look is run twice, then answered from memory", () => {
+test("a look that brings the same result a third time is answered in one line", () => {
   const w = new CallWatch();
   const args = { path: "a.txt" };
-  assert.strictEqual(w.before("read_file", args), null);
-  w.after("read_file", args, "hello");
-  assert.strictEqual(w.before("read_file", args), null);
-  w.after("read_file", args, "hello");
-  assert.match(w.before("read_file", args), /not run/);
-  assert.match(w.before("read_file", args), /3 times/);
+  assert.deepStrictEqual(w.after("read_file", args, "hello"), { out: "hello", repeated: false });
+  assert.deepStrictEqual(w.after("read_file", args, "hello"), { out: "hello", repeated: false });
+  assert.match(w.after("read_file", args, "hello").out, /same as the last 2 times/);
+  assert.match(w.after("read_file", args, "hello").out, /same as the last 3 times/);
 });
 
-test("a look after a change is run again", () => {
+test("a look with a new result is given in full, whatever changed it", () => {
+  const w = new CallWatch();
+  const args = { path: "server.log" };
+  for (let i = 0; i < 4; i++) w.after("read_file", args, "starting");
+  assert.strictEqual(w.after("read_file", args, "listening on 3000").out, "listening on 3000");
+  assert.strictEqual(w.after("read_file", args, "listening on 3000").out, "listening on 3000", "a new result starts the count again");
+});
+
+test("a look after a change is given in full", () => {
   const w = new CallWatch();
   const args = { path: "a.txt" };
   w.after("read_file", args, "hello");
   w.after("read_file", args, "hello");
-  w.after("edit_file", { path: "a.txt" }, "1 replacement");
-  assert.strictEqual(w.before("read_file", args), null, "the file may have changed");
-  w.after("read_file", args, "goodbye");
-  assert.strictEqual(w.before("read_file", args), null, "a new result starts the count again");
+  w.after("edit_file", { path: "b.txt" }, "1 replacement");
+  assert.strictEqual(w.after("read_file", args, "hello").out, "hello");
 });
 
-test("a look whose earlier result is far back is run again", () => {
+test("a look whose earlier result is far back is given in full", () => {
   const w = new CallWatch();
   const args = { path: "a.txt" };
   w.after("read_file", args, "hello");
   w.after("read_file", args, "hello");
   for (let i = 0; i < 9; i++) w.after("grep", { pattern: "p" + i }, "no matches");
-  assert.strictEqual(w.before("read_file", args), null, "the earlier result may have been compacted away");
+  assert.strictEqual(w.after("read_file", args, "hello").out, "hello", "the earlier result may have been compacted away");
 });
 
 test("a command is always run, and told on the third identical result", () => {
   const w = new CallWatch();
   const args = { command: "npm test" };
   for (let i = 0; i < 2; i++) {
-    assert.strictEqual(w.before("bash", args), null);
     assert.strictEqual(w.after("bash", args, "exit 1\n1 failing").repeated, false);
   }
-  assert.strictEqual(w.before("bash", args), null);
   const third = w.after("bash", args, "exit 1\n1 failing");
   assert.strictEqual(third.repeated, true);
   assert.match(third.out, /^exit 1\n1 failing/);
@@ -283,7 +285,7 @@ test("with the guard off, thinking is not cut", async () => {
   assert.strictEqual(fake.bodies.length, 1);
 });
 
-test("the third identical read in a turn is answered without reading", async () => {
+test("the third identical read in a turn is answered in one line", async () => {
   const d = tmpdir("guard");
   fs.writeFileSync(path.join(d, "a.txt"), "hello\n");
   const read = call("read_file", { path: "a.txt" });
@@ -298,9 +300,23 @@ test("the third identical read in a turn is answered without reading", async () 
   assert.strictEqual(results.length, 3);
   assert.match(results[0], /hello/);
   assert.match(results[1], /hello/);
-  assert.match(results[2], /^\[ArcFlare: not run/);
+  assert.match(results[2], /^\[ArcFlare: the result is the same/);
   assert.ok(results[2].length < results[0].length + 200);
   assert.strictEqual(agent.stats.guard.repeats, 1);
+});
+
+// A dev server writes its log, the user saves a file: nothing the agent ran, but the result is new.
+test("a file that changed by itself is read again, not answered from memory", async () => {
+  const d = tmpdir("guard3");
+  const log = path.join(d, "server.log");
+  fs.writeFileSync(log, "starting\n");
+  const read = call("read_file", { path: "server.log" });
+  const fake = await scripted([read, read, (b, r) => { fs.writeFileSync(log, "listening on 3000\n"); read(b, r); }, answer("up")]);
+  const agent = new Agent({ port: fake.port(), model: "m", cwd: d });
+  await agent.send("wait for the server");
+  fake.server.close();
+  fs.rmSync(d, { recursive: true, force: true });
+  assert.match(agent.messages.filter((m) => m.role === "tool")[2].content, /listening on 3000/);
 });
 
 test("the count of identical calls starts again each turn", async () => {

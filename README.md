@@ -556,10 +556,10 @@ makes the same call again hoping for a different result. The agent watches for b
   third time.
 - **Thinking has a ceiling per step**: an eighth of the context window, between 1,024 and
   4,096 tokens. Past it the same thing happens, with a note to act on the best idea.
-- **A look asked a third time is answered without running it.** `read_file`, `grep`,
-  `glob`, `list_dir`, `skill_load` and `tool_search` with the same arguments, when nothing
-  has been written or run since and the earlier result is at most eight calls back, get a
-  one-line reply instead of the same output again.
+- **The same look with the same result, a third time, is answered in one line.** That is
+  `read_file`, `grep`, `glob`, `list_dir`, `skill_load` and `tool_search`, when nothing has
+  been written or run since and the earlier result is at most eight calls back. The call
+  still runs, so a file or log that changed by itself is always given in full.
 - **A command is always run**, but the third identical result carries a note that running
   it again will not change it.
 
