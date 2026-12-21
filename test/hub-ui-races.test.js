@@ -302,3 +302,14 @@ test("a double tap on Sign in is one attempt", { skip }, async (t) => {
   assert.strictEqual(tries, 1);
   assert.strictEqual(await page.isEnabled("#login-form button[type=submit]"), true, "the next try is possible");
 });
+
+test("a damaged agent link opens the agent list", { skip }, async (t) => {
+  const { page } = await phone(t);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.evaluate(() => { location.hash = "#/tools"; });
+  await page.locator("#view-dashboard").waitFor({ state: "hidden" });
+  await page.evaluate(() => { location.hash = "#/agent/%E0%A4%A"; });
+  await page.locator("#view-dashboard").waitFor({ state: "visible" });
+  assert.deepStrictEqual(errors, []);
+});
