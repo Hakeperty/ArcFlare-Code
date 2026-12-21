@@ -256,6 +256,21 @@ test("a model that loops again after the nudge is stopped, not asked a third tim
   assert.ok(events.some((e) => e.type === "error" && /same thought/.test(e.text)));
 });
 
+// Some models cannot switch thinking off. Cutting a long, sound thought twice ended the turn with nothing.
+test("a model that has to think gets to finish on the retry", async () => {
+  const long = (body, res) => {
+    for (let i = 0; i < 900; i++) sse(res, { reasoning_content: `Part ${i} needs step ${i * 7}. ` });
+    sse(res, { content: "42" }, "stop");
+  };
+  const fake = await scripted([long, long]);
+  const agent = new Agent({ port: fake.port(), model: "m", cwd: os.tmpdir(), thinkCap: 1024 });
+  const res = await agent.send("a hard one");
+  fake.server.close();
+  assert.strictEqual(res.content, "42");
+  assert.strictEqual(fake.bodies.length, 2, "cut once, then left to finish");
+  assert.strictEqual(agent.stats.guard.caps, 1);
+});
+
 test("with the guard off, thinking is not cut", async () => {
   const fake = await scripted([(body, res) => {
     for (let i = 0; i < 12; i++) sse(res, { reasoning_content: "Wait, let me check that 2 + 2 = 4 again. Yes it is 4. " });
