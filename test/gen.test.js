@@ -381,6 +381,21 @@ class WanPipeline(_Pipe): pass
 class WanImageToVideoPipeline(_Pipe): pass
 class CogVideoXPipeline(_Pipe): pass
 class CogVideoXImageToVideoPipeline(_Pipe): pass
+class FluxPipeline(_Pipe):
+    def __call__(self, **kw):
+        kw.pop("callback_on_step_end")(self, 0, 0, {})
+        kw["generator"] = kw["generator"].seed
+        open(os.environ["STUB_LOG"], "w").write(json.dumps(kw))
+        class Pic:
+            width, height = kw["width"], kw["height"]
+            def save(self, f): open(f, "wb").write(b"png")
+        class Out: images = [Pic()]
+        return Out()
+`);
+  mod("huggingface_hub/__init__.py", `
+class GatedRepoError(Exception): pass
+def hf_hub_download(repo, name):
+    if "gated" in repo: raise GatedRepoError("401 for " + repo)
 `);
   return dir;
 }
@@ -436,6 +451,49 @@ test("worker: an unknown video family is an error on the protocol", { skip: !PY 
   const { r, events } = runStubbed(baseSpec({ family: "nope" }));
   assert.notStrictEqual(r.status, 0);
   assert.match(events.find((e) => e.event === "error").message, /unknown video family/);
+});
+
+const imageSpec = (o) => ({ action: "image", family: "flux", hf: "black-forest-labs/FLUX.1-schnell", prompt: "a boat",
+  out: path.join(fs.mkdtempSync(path.join(os.tmpdir(), "af-pic-")), "p.png"), width: 768, height: 1024, steps: 4, seed: 7, maxTokens: 256, device: "cpu", ...o });
+
+test("worker: FLUX.1 schnell runs with its card's settings and writes the picture", { skip: !PY && "no python3" }, () => {
+  const spec = imageSpec({});
+  const { r, events, call } = runStubbed(spec);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.deepStrictEqual(call, { prompt: "a boat", height: 1024, width: 768, guidance_scale: 0, num_inference_steps: 4, max_sequence_length: 256, generator: 7 });
+  const done = events.find((e) => e.event === "done");
+  assert.deepStrictEqual([done.file, done.width, done.height], [spec.out, 768, 1024]);
+  assert.ok(fs.statSync(spec.out).size > 0);
+});
+
+test("worker: a model that wants a Hugging Face login says how to sign in", { skip: !PY && "no python3" }, () => {
+  const { r, events } = runStubbed(imageSpec({ hf: "maker/gated-model" }));
+  assert.notStrictEqual(r.status, 0);
+  assert.match(events.find((e) => e.event === "error").message, /^the maker .*https:\/\/huggingface\.co\/maker\/gated-model.*auth login/s);
+  assert.doesNotMatch(r.stderr, /Traceback/);
+});
+
+test("gen image refuses what it cannot make before anything starts, and picks a new seed each time", async () => {
+  const c = (o) => gen.checkImage({ prompt: "a boat", ...o });
+  assert.throws(() => c({ prompt: " " }), /give a prompt/);
+  assert.throws(() => c({ model: "nope" }), /unknown model.*flux\.1-schnell/);
+  assert.throws(() => c({ model: "triposr" }), /not an image model/);
+  assert.throws(() => c({ size: "1000x700" }), /multiples of 16/);
+  assert.throws(() => c({ size: "big" }), /WIDTHxHEIGHT/);
+  assert.throws(() => c({ size: "00x00" }), /multiples of 16/);
+  assert.throws(() => c({ steps: 0 }), /--steps/);
+  assert.throws(() => c({ seed: "abc" }), /--seed/);
+  assert.throws(() => c({ out: "boat.gif" }), /\.png, \.jpg or \.webp/);
+  const d = c({});
+  assert.deepStrictEqual([d.m.id, d.width, d.height, d.steps], ["flux.1-schnell", 1024, 1024, 4]);
+  assert.notStrictEqual(d.seed, c({}).seed);
+  assert.strictEqual(c({ seed: 5 }).seed, 5);
+  await assert.rejects(gen.image({}, { prompt: "a boat" }), /gen setup flux\.1-schnell/);
+  await assert.rejects(gen.generate({}, { model: "flux.1-schnell", prompt: "x" }), /an image model — use `arcflare gen image`/);
+  const cli = runGen("image", "a boat", "--size", "70x70");
+  assert.match(cli, /multiples of 16/);
+  assert.doesNotMatch(cli, /not installed|First use/);
+  assert.match(runGen("image", "a boat"), /sign in to Hugging Face.*not installed/s);
 });
 
 test("gen video refuses a bad request before it offers to install anything", () => {

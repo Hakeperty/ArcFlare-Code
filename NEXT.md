@@ -5,10 +5,11 @@ Last checked: 2026-12-21 (sections 1, 2 and 7).
 
 ## 1. Finish `arcflare abliterate`
 
-CLI 1.5.0 went out on 2026-12-21, without this command. It is on `claude/clever-ptolemy-hwepiz` and `claude/abliterate`.
+CLI 1.5.0 and 1.5.1 went out on 2026-12-21, without this command. It is on `claude/clever-ptolemy-hwepiz`. One complete
+run was made that day: Qwen3 0.6B refused 50 of 100 test requests before and 1 after, in 3 min 32 s on a CPU, and the
+Q8_0 copy answers. Its docs page and credits are on the site's branch of the same name, not on its main.
 
-Still to do: one complete real run of the command, a larger model on a GPU, its docs page, its post, and the credits
-on /licenses (transformers, sentencepiece, protobuf, the llama.cpp converter and AdvBench).
+Still to do: a run with llama-quantize (Q4_K_M), a larger model on a GPU, and its post.
 
 `arcflare engine lmruntime` shipped in 1.5.0: the owner said to keep it on 2026-12-21, knowing that it reads LM
 Studio's private settings and that LM Studio's App Terms allow integration only "through Company published interfaces".
@@ -16,7 +17,8 @@ If LM Studio objects, remove it together with its post and its row on the comman
 
 ## 2. Not tried on real hardware
 
-`arcflare gen video` on a GPU, Whisper after a call, and the two call tones on a phone.
+`arcflare gen image` with the real FLUX.1 schnell (it ran here with a tiny test model only, because the weights need a
+Hugging Face login and a 24 GB card), `arcflare gen video` on a GPU, Whisper after a call, and the two call tones on a phone.
 
 ## 3. Run the Android app on a real phone
 

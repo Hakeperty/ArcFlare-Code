@@ -723,7 +723,8 @@ const HELP_GROUPS = [
     ["arcflare mcp logout", "<s|--all>", "delete stored sign-in tokens"],
   ]],
   ["generate", [
-    ["arcflare gen", "", "the 3D, speech and video models"],
+    ["arcflare gen", "", "the 3D, speech, picture and video models"],
+    ["arcflare gen image", "\"prompt\"", "text to a picture (.png); --size, --steps, --seed"],
     ["arcflare gen video", "\"prompt\"", "text to .mp4; --image pic.png animates a picture; --size, --frames, -m"],
     ["arcflare gen 3d", "<image>", "image to mesh (.glb); --prompt \"...\" for text"],
     ["arcflare say", "\"text\"", "speak it: --like clip.wav copies a voice, --describe \"...\" makes one, --as <saved>, --play"],
@@ -1246,7 +1247,7 @@ async function genCommand(cfg, argv) {
     }
     if (ch.ok && m === gen.WHISPER) console.log(`\n  ${c.green(ui.sym.ok)} ready ${c.dim("— the hub uses it after each call from an agent")}`);
     else if (ch.ok) {
-      const example = { tts: `arcflare gen tts "hello there" -m ${m.id}`, video: `arcflare gen video "a boat at sunrise" -m ${m.id}`,
+      const example = { tts: `arcflare gen tts "hello there" -m ${m.id}`, image: `arcflare gen image "a boat at sunrise" -m ${m.id}`, video: `arcflare gen video "a boat at sunrise" -m ${m.id}`,
         "3d": `arcflare gen 3d photo.png -m ${m.id}` }[gen.kindOf(m)];
       console.log(`\n  ${c.green(ui.sym.ok)} ready — ${c.accent(example)}`);
     }
@@ -1301,6 +1302,41 @@ async function genCommand(cfg, argv) {
     console.log(`  ${c.dim(`${r.faces != null ? r.faces.toLocaleString() + " faces · " : ""}` +
       `${ui.fmtBytes(r.bytes)} · ${(r.ms / 1000).toFixed(1)}s total` +
       (r.shape_seconds ? ` · ${r.shape_seconds}s shape` : "") + ` · ${r.device || ""}`)}`);
+    return;
+  }
+
+  if (sub === "image" || sub === "picture") {
+    const rest = argv.slice(2);
+    const opts = {
+      model: flag(rest, "--model") || flag(rest, "-m") || cfg.imageModel, prompt: positionals(rest).join(" ") || flag(rest, "--prompt") || flag(rest, "-p"),
+      size: flag(rest, "--size"), steps: flag(rest, "--steps"), seed: flag(rest, "--seed"),
+      out: flag(rest, "--out") || flag(rest, "-o"), device: flag(rest, "--device"),
+    };
+    // Refuse a bad request before a first-use install that downloads gigabytes.
+    let m;
+    try { m = gen.checkImage(opts).m; } catch (e) { die(e.message); }
+    if (!gen.weightsPresent(m)) {
+      if (m.gated) console.log(`  ${c.accent("!")} ${c.dim(`${m.label} is ${m.gated}: https://huggingface.co/${m.hf}`)}`);
+      console.log(`  ${c.dim(`${m.label} weights are not downloaded yet — the first run fetches them from ${m.hf}`)}`);
+    }
+    await ensureInstalled(cfg, m, rest);
+    const spin = ui.spinner(`${m.label} · starting`);
+    const t0 = Date.now();
+    try {
+      const r = await gen.image(cfg, {
+        ...opts,
+        onEvent: (ev) => {
+          if (ev.event === "stage") spin.update(`${m.label} · ${ev.stage}${ev.step != null ? ` ${ev.step}/${ev.steps}` : ""} · ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+          if (ev.event === "info" && ev.device === "cpu") spin.update(`${m.label} · on the CPU — this will be very slow`);
+        },
+      });
+      spin.stop(`${c.green(ui.sym.ok)} ${r.file}`);
+      console.log(`  ${c.dim(`${r.width}x${r.height} · seed ${r.seed} · ${ui.fmtBytes(r.bytes)} · made in ${(r.ms / 1000).toFixed(1)}s · ${r.device || ""}`)}`);
+    } catch (e) {
+      spin.stop(`${c.red(ui.sym.fail)} ${e.message}`);
+      if (e.stderr) console.log(c.dim(e.stderr.split("\n").slice(-12).map((l) => "    " + l).join("\n")));
+      process.exitCode = 1;
+    }
     return;
   }
 
@@ -1423,19 +1459,20 @@ async function genCommand(cfg, argv) {
     const m = gen.byId(argv[2]);
     if (!m) die("unknown model");
     const kind = gen.kindOf(m);
-    saveConfig({ ...cfg, [{ tts: "ttsModel", video: "videoModel" }[kind] || "genModel"]: m.id });
-    console.log(`  ${c.green(ui.sym.ok)} default ${{ tts: "speech model", video: "video model" }[kind] || "generator"} ${c.accent(m.id)}`);
+    saveConfig({ ...cfg, [{ tts: "ttsModel", video: "videoModel", image: "imageModel" }[kind] || "genModel"]: m.id });
+    console.log(`  ${c.green(ui.sym.ok)} default ${{ tts: "speech model", video: "video model", image: "image model" }[kind] || "generator"} ${c.accent(m.id)}`);
     return;
   }
 
   // `arcflare gen` — the table, one section per kind.
   const rows = gen.status(cfg);
   const py = gen.findPython(cfg);
-  const defs = { "3d": cfg.genModel || gen.DEFAULT_MODEL, tts: cfg.ttsModel || gen.DEFAULT_TTS, video: cfg.videoModel || gen.DEFAULT_VIDEO };
+  const defs = { "3d": cfg.genModel || gen.DEFAULT_MODEL, tts: cfg.ttsModel || gen.DEFAULT_TTS, video: cfg.videoModel || gen.DEFAULT_VIDEO, image: cfg.imageModel || gen.DEFAULT_IMAGE };
   const w = Math.max(...rows.map((r) => r.id.length));
   const sections = [
     ["3d", "3D generation", "image → mesh", "arcflare gen 3d photo.png"],
     ["tts", "Speech", "text → .wav", 'arcflare gen tts "hello there"'],
+    ["image", "Pictures", "text → .png", 'arcflare gen image "a boat at sunrise"'],
     ["video", "Video", "text or image → .mp4", 'arcflare gen video "a boat at sunrise"'],
   ];
   for (const [kind, title, what, example] of sections) {
