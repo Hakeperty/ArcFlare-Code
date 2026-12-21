@@ -100,6 +100,7 @@ def torch_info():
 # --------------------------------------------------------------------- check --
 
 FAMILY_IMPORTS = {
+    "abliterate": ["torch", "transformers"],
     "hunyuan3d-2": ["hy3dgen.shapegen"],
     "hunyuan3d-2.1": ["hy3dshape.pipelines"],
     "triposr": ["tsr.system"],

@@ -703,6 +703,7 @@ const HELP_GROUPS = [
     ["arcflare run", "arc-code", "chat with an Arc (arcflare agent arc-code: as an agent)"],
     ["arcflare arcs use", "<name>|off", "use an Arc's instructions on every model you run"],
     ["arcflare create", "<name> -f Modelfile", "a model of your own: FROM, PARAMETER, SYSTEM (Ollama's format)"],
+    ["arcflare abliterate", "[model]", "a copy of a chat model with its refusals removed (--quant Q4_K_M)"],
     ["arcflare show", "<name>", "an Arc's Modelfile (arcflare arcs rm <name> deletes one of yours)"],
   ]],
   ["agent & harnesses", [
@@ -1090,6 +1091,55 @@ function voiceCommand(argv) {
     die("usage: arcflare voice [list | save <name> --like clip.wav | save <name> --describe \"...\" | rm <name>]");
   } catch (e) {
     die(e.message);
+  }
+}
+
+/** arcflare abliterate [model]: choose a chat model and make a copy of it without its refusals. */
+async function abliterateCommand(cfg, argv) {
+  const abl = require("../lib/abliterate"), gen = require("../lib/gen"), hubmod = require("../lib/hub");
+  const { data } = await hubmod.load({ cfg });
+  const quant = flag(argv, "--quant");
+  let name = argv.slice(1).find((a, i, all) => !a.startsWith("-") && !["--quant", "--torch", "--torch-from"].includes(all[i - 1]));
+  if (!name) {
+    if (!process.stdin.isTTY) die("usage: arcflare abliterate <model or user/repo> [--quant Q4_K_M]");
+    name = await ui.select("Choose a model to abliterate", abl.choices(data.models)
+      .map((m) => ({ label: m.name, hint: `${m.defaultSize} ${ui.sym.dot} ${m.license}`, value: m.slug })));
+    if (!name) return;
+  }
+  let pick;
+  try { pick = abl.resolve(name, data.models); } catch (e) { die(e.message); }
+  console.log(`\n  ${c.bold("Abliterate")} ${c.accent(pick.repo)}\n`);
+  for (const l of [
+    "This makes a copy of the model with its refusals removed. The original model is not changed.",
+    "The copy may produce harmful, false or illegal content. For adults (18+) only, and only for lawful uses.",
+    `The original model's licence still applies to the copy${pick.license ? `: ${pick.license}` : ". Read it on its Hugging Face page"}.`,
+    "It downloads the original weights, and needs memory for all of them and free disk space of 3.5 times their size.",
+  ]) console.log(`  ${c.accent(ui.sym.warn)} ${l}`);
+  if (!argv.includes("--accept-uncensored") && process.env.ARCFLARE_ACCEPT_UNCENSORED !== "1") {
+    if (!process.stdin.isTTY) die("re-run with --accept-uncensored to confirm you have read this");
+    const a = await ui.ask("Type yes to continue");
+    if (String(a).trim().toLowerCase() !== "yes") { console.log(`  ${c.dim("cancelled: nothing was downloaded")}`); return; }
+  }
+  if (!gen.installed(abl.ENV)) {
+    console.log(`\n  ${c.dim("setting up Python and PyTorch, the first time only")}`);
+    try {
+      const { check } = await setupWithTorch(cfg, abl.ENV, argv);
+      // No GPU is only slow here, so what counts is that everything imports.
+      if (!gen.installed(abl.ENV)) die(`setup did not finish: ${(check.problems || []).join("; ")}`);
+    } catch (e) { die(e.message); }
+  }
+  const quantizer = abl.findQuantizer(engine.findServer(cfg.llamaServer, cfg.backend));
+  if (!quantizer) console.log(`  ${c.dim("this engine has no llama-quantize, so the copy will be Q8_0 (arcflare engine install adds it)")}`);
+  const spin = ui.spinner("starting");
+  try {
+    const r = await abl.abliterate(cfg, { repo: pick.repo, quant, quantizer, onStage: (s) => spin.update(s) });
+    spin.stop(`${c.green(ui.sym.ok)} refused ${r.before} of ${r.of} test requests before, ${r.after} after`);
+    console.log(`    ${c.dim(r.file)}`);
+    console.log(`  ${c.dim("Only refusals were counted. How well it does everything else was not tested.")}`);
+    console.log(`  ${c.dim("next:")} ${c.accent(`arcflare run ${path.basename(r.file, ".gguf")}`)}`);
+  } catch (e) {
+    spin.stop(`${c.red(ui.sym.fail)} ${e.message}`);
+    process.exitCode = 1;
   }
 }
 
@@ -2596,6 +2646,9 @@ async function main() {
       require("./arcflare-mcp.js").main(argv.slice(1));
       return;
     }
+
+    case "abliterate":
+      return abliterateCommand(cfg, argv);
 
     case "gen":
     case "generate":
