@@ -595,3 +595,62 @@ test("Team mode: saved per agent, passed to the agent factory, refused mid-turn,
   assert.deepStrictEqual([t.role, t.phase, t.kind], ["advisor", "start", "plan"], "team progress reaches the phone");
   await sup.stopAll();
 });
+
+test("an agent's event history is bounded by bytes as well as by count", () => {
+  const { sup } = make();
+  const { id } = sup.create({ name: "big", cwd: PROJ });
+  const big = "y".repeat(20000);
+  for (let i = 0; i < 400; i++) sup._emit(id, "user", { text: big });   // 8 MB offered
+  const h = sup.history(id);
+  const bytes = JSON.stringify(h).length;
+  assert.ok(bytes < 3 * 1024 * 1024, `kept ${bytes} bytes`);
+  assert.ok(h.length >= 1 && h[h.length - 1].text === big, "the newest event is always kept");
+});
+
+test("a stopped agent whose turn ignores abort cannot be restarted until that turn ends", async () => {
+  let release;
+  const stuck = new Promise((r) => { release = r; });
+  const factory = (o) => ({
+    opts: o, messages: [], busy: false,
+    conversation() { return this.messages.slice(); },
+    loadConversation(m) { this.messages = m.slice(); },
+    abort() { /* ignores it */ },
+    async send(text) { this.busy = true; if (text === "hang") await stuck; this.busy = false; return { ok: true, content: "done" }; },
+  });
+  const { sup } = make({ makeAgent: factory, stopWaitMs: 20 });
+  const { id } = sup.create({ name: "slow", cwd: PROJ });
+  await sup.wake(id, "hang");
+  await sup.stop(id);
+  await assert.rejects(sup.wake(id, "again"), { code: "BUSY" });
+  release();
+  await new Promise((r) => setTimeout(r, 20));
+  await sup.wake(id, "again");
+  await sup.stopAll();
+});
+
+test("a full disk while the queue advances does not end the hub with an unhandled rejection", async () => {
+  const dir = fs.mkdtempSync(path.join(TMP, "hub-"));
+  let release = null;
+  const makeAgent = () => ({
+    busy: false, conversation: () => [], loadConversation() {}, abort() { if (release) release(); },
+    async send(t) { if (t === "slow") await new Promise((r) => { release = r; }); return { ok: true, content: "ok" }; },
+  });
+  const sup = new Supervisor({ dir, roots: [ROOT], backend, makeAgent });
+  const { id } = sup.create({ name: "q", cwd: PROJ });
+  await sup.wake(id, "slow");
+  await sup.enqueue(id, "next");
+  sup.dir = path.join(dir, "agents.json", "gone");        // saving now fails (ENOTDIR), as on a full or broken disk
+  sup.file = path.join(sup.dir, "agents.json");
+  const lost = [];
+  const on = (e) => lost.push(e);
+  const events = [];
+  sup.on("event", (e) => events.push(e));
+  process.on("unhandledRejection", on);
+  try {
+    release();
+    await new Promise((r) => setTimeout(r, 100));
+  } finally { process.off("unhandledRejection", on); }
+  assert.deepStrictEqual(lost.map((e) => e.code), []);
+  assert.ok(events.some((e) => e.type === "error" && /could not save the agent list \(ENOTDIR\)/.test(e.text)), "the failed save is shown, not swallowed");
+  await sup.stopAll();
+});

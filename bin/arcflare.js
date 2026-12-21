@@ -346,8 +346,7 @@ async function ensureServer(cfg, opts = {}) {
     if (spin) spin.stop(`${c.green(ui.sym.ok)} ${engineName(cfg)} ready on ${c.accent("127.0.0.1:" + r.port)}`);
     return r;
   } catch (e) {
-    if (spin) spin.stop(c.red("✗ server did not come up"));
-    if (e.code === "NO_LMSTUDIO") die(e.message);
+    if (spin) spin.stop(c.red("✗ " + e.message));
     if (e.code === "NO_ENGINE") {
       if (await offerEngineInstall()) return ensureServer(loadConfig(), opts);
       die("llama.cpp isn't installed.\n" +
@@ -355,6 +354,7 @@ async function ensureServer(cfg, opts = {}) {
         `      ${c.accent("arcflare set-engine <path>")}  if you already have llama-server`);
     }
     if (e.log) console.log(c.dim(e.log));
+    if (!spin) die(e.message);
     process.exit(1);
   }
 }
@@ -657,11 +657,14 @@ async function prepareModel(cfg, model, ctx, cacheType) {
         spin = ui.spinner(`loading ${displayName(model)} @ ${ui.fmtTokens(p.ctx)} ctx…`);
       } else if (p.stage === "loaded" && spin) {
         spin.stop(`${c.green(ui.sym.ok)} loaded at ${c.accent(ui.fmtTokens(p.ctx))} context` +
-          (p.reducedFrom ? c.dim(`  (reduced from ${ui.fmtTokens(p.reducedFrom)} — device could not fit it)`) : ""));
+          (p.reducedFrom ? c.dim(`  (reduced from ${ui.fmtTokens(p.reducedFrom)} — device could not fit it)`) : "") +
+          (p.offloaded ? c.dim("\n  part of the model runs on the CPU, so replies are slower") : ""));
       } else if (p.stage === "retry" && spin) {
         spin.stop(p.reason === "batch"
           ? `${c.dim(ui.sym.dot)} did not fit — retrying with a smaller batch, same context`
-          : `${c.dim(ui.sym.dot)} did not fit — retrying at ${ui.fmtTokens(p.ctx)}`);
+          : p.reason === "offload"
+            ? `${c.dim(ui.sym.dot)} too big for the GPU — retrying with part of the model on the CPU`
+            : `${c.dim(ui.sym.dot)} did not fit — retrying at ${ui.fmtTokens(p.ctx)}`);
       } else if (p.stage === "failed" && spin) {
         spin.stop(`${c.red(ui.sym.fail)} ${String(p.error).slice(0, 120)}`);
         if (p.log) console.log(c.dim(p.log));
@@ -669,8 +672,8 @@ async function prepareModel(cfg, model, ctx, cacheType) {
     },
   }).catch((e) => {
     if (spin) spin.stop(c.red("✗ " + e.message));
-    if (e.code === "NO_ENGINE" || e.code === "NO_LMSTUDIO") die(e.message);
     if (e.log) console.log(c.dim(e.log));
+    if (!spin) die(e.message);
     process.exit(1);
   });
   return r;
@@ -719,7 +722,8 @@ const HELP_GROUPS = [
     ["arcflare mcp logout", "<s|--all>", "delete stored sign-in tokens"],
   ]],
   ["generate", [
-    ["arcflare gen", "", "the 3D and speech models"],
+    ["arcflare gen", "", "the 3D, speech and video models"],
+    ["arcflare gen video", "\"prompt\"", "text to .mp4; --image pic.png animates a picture; --size, --frames, -m"],
     ["arcflare gen 3d", "<image>", "image to mesh (.glb); --prompt \"...\" for text"],
     ["arcflare say", "\"text\"", "speak it: --like clip.wav copies a voice, --describe \"...\" makes one, --as <saved>, --play"],
     ["arcflare voice", "[save|list|rm]", "saved voices: arcflare voice save narrator --like clip.wav"],
@@ -840,8 +844,12 @@ async function installMcp(cfg, argv) {
 
   let json = {};
   let seeded = null;
-  try { json = JSON.parse(fs.readFileSync(file, "utf8")); }
-  catch {
+  let raw = "";
+  try { raw = fs.readFileSync(file, "utf8"); json = JSON.parse(raw); }
+  catch (e) {
+    // A file that is there but unreadable or not valid JSON is the user's: refuse, never replace it.
+    // Empty or whitespace-only (what a full disk left behind) holds nothing to lose, so it counts as missing.
+    if (e.code !== "ENOENT" && !(e instanceof SyntaxError && !raw.trim())) die(`could not read ${file}: ${e.message}\n  Nothing was changed. Fix or move that file, then run this again.`);
     // Creating this file makes it the one the agent reads, and the search stops
     // at the first file that has servers — so a new file holding only ourselves
     // would silently hide every server the user already had. Carry them over.
@@ -1022,7 +1030,8 @@ function flag(argv, name) {
 
 const GEN_FLAGS_WITH_VALUES = ["--model", "-m", "--out", "-o", "--steps", "--seed", "--octree",
   "--faces", "--prompt", "-p", "--torch", "--torch-from", "--device",
-  "--voice", "--ref", "--ref-text", "--lang", "--speed", "--instruct", "--file"];
+  "--voice", "--ref", "--ref-text", "--lang", "--speed", "--instruct", "--file",
+  "--image", "--size", "--frames", "--fps", "--guidance"];
 
 /** Positional arguments, skipping every flag and the value it takes. */
 function positionals(argv) {
@@ -1117,6 +1126,27 @@ function playAudio(file) {
   return false;
 }
 
+/** First use: install a generator now instead of failing with "run setup first". */
+async function ensureInstalled(cfg, m, rest) {
+  const gen = require("../lib/gen");
+  // First use: install it now instead of failing with "run setup first".
+  if (!gen.installed(m) || !gen.findPython(cfg, m)) {
+    if (rest.includes("--no-install")) die(`${m.label} is not installed — run \`arcflare gen setup ${m.id}\``);
+    console.log(`\n  ${c.bold("First use of")} ${c.accent(m.label)} ${c.dim(`— installing it once (~${m.vram} GB of VRAM when running)`)}`);
+    try {
+      const r = await setupWithTorch(cfg, m, rest);
+      const problems = (r.check && r.check.problems) || [];
+      // No GPU is a warning, not a failure: on a machine without one the CPU build is the right install.
+      const fatal = problems.filter((p) => !/sees no GPU/i.test(p));
+      if (!r.check || (!r.check.ok && (fatal.length || !problems.length))) die(`${m.label} installed, but its check failed: ${fatal.join("; ") || "see above"}`);
+      if (problems.length > fatal.length) console.log(`  ${c.dim("no GPU for this model: it will run on the CPU, which is slower")}`);
+    } catch (e) {
+      die(e.message);
+    }
+    console.log(`  ${c.green(ui.sym.ok)} installed\n`);
+  }
+}
+
 async function genCommand(cfg, argv) {
   const gen = require("../lib/gen");
   const sub = argv[1];
@@ -1136,8 +1166,9 @@ async function genCommand(cfg, argv) {
   }
 
   if (sub === "setup" || sub === "install") {
-    const m = gen.byId(positionals(argv.slice(2))[0]);
-    if (!m) die(`unknown model. Known: ${gen.MODELS.map((x) => x.id).join(", ")}`);
+    const name = positionals(argv.slice(2))[0];
+    const m = gen.byId(name) || (/^whisper/i.test(name) ? gen.WHISPER : null);
+    if (!m) die(`unknown model. Known: ${[...gen.MODELS, gen.WHISPER].map((x) => x.id).join(", ")}`);
     console.log(`\n  ${c.bold("Setting up")} ${c.accent(m.label)}\n`);
     let r;
     try {
@@ -1159,8 +1190,10 @@ async function genCommand(cfg, argv) {
       console.log(`    arcflare gen setup ${m.id} --torch cpu    ${c.dim("no GPU (slow)")}`);
       console.log(`    arcflare gen setup ${m.id} --torch-from <python>  ${c.dim("borrow GPU torch from another env (AMD on Windows)")}`);
     }
-    if (ch.ok) {
-      const example = gen.kindOf(m) === "tts" ? `arcflare gen tts "hello there" -m ${m.id}` : `arcflare gen 3d photo.png -m ${m.id}`;
+    if (ch.ok && m === gen.WHISPER) console.log(`\n  ${c.green(ui.sym.ok)} ready ${c.dim("— the hub uses it after each call from an agent")}`);
+    else if (ch.ok) {
+      const example = { tts: `arcflare gen tts "hello there" -m ${m.id}`, video: `arcflare gen video "a boat at sunrise" -m ${m.id}`,
+        "3d": `arcflare gen 3d photo.png -m ${m.id}` }[gen.kindOf(m)];
       console.log(`\n  ${c.green(ui.sym.ok)} ready — ${c.accent(example)}`);
     }
     return;
@@ -1181,6 +1214,9 @@ async function genCommand(cfg, argv) {
     const model = flag(rest, "--model") || flag(rest, "-m") || cfg.genModel || gen.DEFAULT_MODEL;
     const m = gen.byId(model);
     if (!m) die(`unknown model "${model}". Known: ${gen.MODELS.map((x) => x.id).join(", ")}`);
+    try {
+      gen.checkGenerate({ model: m.id, image, prompt, texture: rest.includes("--texture"), seed: flag(rest, "--seed") });
+    } catch (e) { die(e.message); }
     if (!gen.weightsPresent(m)) {
       console.log(`  ${c.dim(`${m.label} weights are not downloaded yet — the first run fetches them from ${m.hf}`)}`);
     }
@@ -1214,6 +1250,54 @@ async function genCommand(cfg, argv) {
     return;
   }
 
+  if (sub === "video" || sub === "clip") {
+    const rest = argv.slice(2);
+    const prompt = positionals(rest).join(" ") || flag(rest, "--prompt") || flag(rest, "-p");
+    const image = flag(rest, "--image");
+    const named = flag(rest, "--model") || flag(rest, "-m");
+    const m = gen.byId(named || cfg.videoModel || gen.DEFAULT_VIDEO, "video");
+    if (!m || gen.kindOf(m) !== "video") {
+      die(`unknown video model "${named}". Known: ${gen.MODELS.filter((x) => gen.kindOf(x) === "video").map((x) => x.id).join(", ")}`);
+    }
+    // Refuse a bad request before a first-use install that downloads gigabytes.
+    try {
+      gen.checkVideo({ model: m.id, prompt, image, size: flag(rest, "--size"), frames: flag(rest, "--frames"), steps: flag(rest, "--steps"),
+        fps: flag(rest, "--fps"), guidance: flag(rest, "--guidance"), seed: flag(rest, "--seed") });
+    } catch (e) { die(e.message); }
+    if (m.licenseWarning) console.log(`  ${c.red("!")} ${c.dim(`${m.label}: ${m.licenseWarning} (${m.license})`)}`);
+    await ensureInstalled(cfg, m, rest);
+    if (!gen.weightsPresent(m)) {
+      console.log(`  ${c.dim(`${m.label} weights are not downloaded yet — the first run fetches them from ${m.hf}`)}`);
+    }
+    const spin = ui.spinner(`${m.label} · starting`);
+    const t0 = Date.now();
+    let r;
+    try {
+      r = await gen.video(cfg, {
+        model: m.id, prompt, image,
+        out: flag(rest, "--out") || flag(rest, "-o"),
+        size: flag(rest, "--size"), frames: flag(rest, "--frames"), fps: flag(rest, "--fps"),
+        steps: flag(rest, "--steps"), guidance: flag(rest, "--guidance"), seed: flag(rest, "--seed"),
+        device: flag(rest, "--device"),
+        onEvent: (ev) => {
+          if (ev.event === "stage") {
+            spin.update(`${m.label} · ${ev.stage}${ev.step != null ? ` ${ev.step}/${ev.steps}` : ""} · ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+          }
+          if (ev.event === "info" && ev.device === "cpu") spin.update(`${m.label} · on the CPU — this will take hours`);
+        },
+      });
+    } catch (e) {
+      spin.stop(`${c.red(ui.sym.fail)} ${e.message}`);
+      if (e.stderr) console.log(c.dim(e.stderr.split("\n").slice(-12).map((l) => "    " + l).join("\n")));
+      process.exitCode = 1;
+      return;
+    }
+    spin.stop(`${c.green(ui.sym.ok)} ${r.file}`);
+    console.log(`  ${c.dim(`${r.seconds}s · ${r.frames} frames · ${r.width}x${r.height} at ${r.fps} fps · ` +
+      `${ui.fmtBytes(r.bytes)} · made in ${(r.ms / 1000).toFixed(1)}s · ${r.device || ""}`)}`);
+    return;
+  }
+
   if (sub === "tts" || sub === "say" || sub === "speak") {
     const rest = argv.slice(2);
     const file = flag(rest, "--file");
@@ -1238,23 +1322,13 @@ async function genCommand(cfg, argv) {
     if (!named && m.id !== (cfg.ttsModel || gen.DEFAULT_TTS)) {
       console.log(`  ${c.dim(`using ${m.label} — it ${ref && describe ? "clones and restyles a voice" : ref ? "copies a voice from a clip" : "designs a voice from a description"}`)}`);
     }
+    // Refuse a bad request before a first-use install that downloads gigabytes.
+    try {
+      gen.checkSpeak({ model: m.id, text, ref, refText: flag(rest, "--ref-text") || saved.refText, instruct: describe,
+        voice: flag(rest, "--voice"), seed: flag(rest, "--seed") });
+    } catch (e) { die(e.message); }
     if (m.nonCommercial) console.log(`  ${c.red("!")} ${c.dim(`${m.label}'s weights are licensed for non-commercial use only (${m.license})`)}`);
-    // First use: install it now instead of failing with "run setup first".
-    if (!gen.installed(m) || !gen.findPython(cfg, m)) {
-      if (rest.includes("--no-install")) die(`${m.label} is not installed — run \`arcflare gen setup ${m.id}\``);
-      console.log(`\n  ${c.bold("First use of")} ${c.accent(m.label)} ${c.dim(`— installing it once (~${m.vram} GB of VRAM when running)`)}`);
-      try {
-        const r = await setupWithTorch(cfg, m, rest);
-        const problems = (r.check && r.check.problems) || [];
-        // No GPU is a warning, not a failure: on a machine without one the CPU build is the right install.
-        const fatal = problems.filter((p) => !/sees no GPU/i.test(p));
-        if (!r.check || (!r.check.ok && (fatal.length || !problems.length))) die(`${m.label} installed, but its check failed: ${fatal.join("; ") || "see above"}`);
-        if (problems.length > fatal.length) console.log(`  ${c.dim("no GPU for this model: it will run on the CPU, which is slower")}`);
-      } catch (e) {
-        die(e.message);
-      }
-      console.log(`  ${c.green(ui.sym.ok)} installed\n`);
-    }
+    await ensureInstalled(cfg, m, rest);
     if (!gen.weightsPresent(m)) {
       console.log(`  ${c.dim(`${m.label} weights are not downloaded yet — the first run fetches them from ${m.hf}`)}`);
     }
@@ -1294,20 +1368,21 @@ async function genCommand(cfg, argv) {
   if (sub === "default") {
     const m = gen.byId(argv[2]);
     if (!m) die("unknown model");
-    const tts = gen.kindOf(m) === "tts";
-    saveConfig({ ...cfg, [tts ? "ttsModel" : "genModel"]: m.id });
-    console.log(`  ${c.green(ui.sym.ok)} default ${tts ? "speech model" : "generator"} ${c.accent(m.id)}`);
+    const kind = gen.kindOf(m);
+    saveConfig({ ...cfg, [{ tts: "ttsModel", video: "videoModel" }[kind] || "genModel"]: m.id });
+    console.log(`  ${c.green(ui.sym.ok)} default ${{ tts: "speech model", video: "video model" }[kind] || "generator"} ${c.accent(m.id)}`);
     return;
   }
 
   // `arcflare gen` — the table, one section per kind.
   const rows = gen.status(cfg);
   const py = gen.findPython(cfg);
-  const defs = { "3d": cfg.genModel || gen.DEFAULT_MODEL, tts: cfg.ttsModel || gen.DEFAULT_TTS };
+  const defs = { "3d": cfg.genModel || gen.DEFAULT_MODEL, tts: cfg.ttsModel || gen.DEFAULT_TTS, video: cfg.videoModel || gen.DEFAULT_VIDEO };
   const w = Math.max(...rows.map((r) => r.id.length));
   const sections = [
     ["3d", "3D generation", "image → mesh", "arcflare gen 3d photo.png"],
     ["tts", "Speech", "text → .wav", 'arcflare gen tts "hello there"'],
+    ["video", "Video", "text or image → .mp4", 'arcflare gen video "a boat at sunrise"'],
   ];
   for (const [kind, title, what, example] of sections) {
     console.log(`\n  ${c.bold(title)} ${c.dim(what + ", on this machine")}\n`);
@@ -1323,6 +1398,12 @@ async function genCommand(cfg, argv) {
     }
     console.log(`\n  ${c.dim("setup:")} arcflare gen setup ${defs[kind]}   ${c.dim("· run:")} ${example}`);
   }
+  const wh = gen.WHISPER;
+  const heard = gen.installed(wh) && gen.weightsPresent(wh) && gen.findPython(cfg, wh);
+  console.log(`\n  ${c.bold("Speech to text")} ${c.dim("recording of a call → text, after the call")}\n`);
+  console.log(`  ${heard ? c.green(ui.sym.ok) : c.dim(ui.sym.dot)} ${wh.id.padEnd(w)}  ${c.dim(`${wh.params.padEnd(5)} ${`~${wh.vram} GB`.padEnd(20)} ${heard ? "ready" : `not installed (${wh.download} download)`}`)}`);
+  console.log(`    ${c.dim(wh.note)}`);
+  console.log(`\n  ${c.dim("setup:")} arcflare gen setup ${wh.id}`);
   console.log(`\n  ${c.dim("python")} ${py ? c.dim(py.path) : c.dim("none yet")} ${c.dim("· speech models keep their own envs in ~/.arcflare/gen/envs")}\n`);
 }
 
@@ -1537,7 +1618,7 @@ async function uninstallCommand(cfg, argv) {
   if (plan.configs.length) {
     console.log(`\n  ${c.accent("left as they are")} ${c.dim("— other programs' settings that mention ArcFlare")}`);
     for (const h of plan.configs) {
-      console.log(`    ${h.label.padEnd(10)} ${h.file}` + (h.backup ? `\n               ${c.dim(`backup from before ArcFlare: ${h.backup}`)}` : ""));
+      console.log(`    ${h.label.padEnd(10)} ${h.file}` + (h.noneBefore ? `\n               ${c.dim("there was no file before ArcFlare, so there is nothing to restore")}` : h.backup ? `\n               ${c.dim(`backup from before ArcFlare: ${h.backup}`)}` : ""));
     }
     console.log(`    ${c.dim("Hermes keeps its own settings: `hermes config` to change its model provider")}`);
   }
@@ -1732,7 +1813,9 @@ async function storeCommand(cfg, argv) {
       return addMcp(args[0], args.slice(1));
     }
     if (sub === "rm" || sub === "remove") {
-      console.log(store.removeMcp(rest[2])
+      let removed;
+      try { removed = store.removeMcp(rest[2]); } catch (e) { die(e.message); }
+      console.log(removed
         ? `  ${c.green(ui.sym.ok)} removed ${rest[2]} ${c.dim("from ~/.arcflare/mcp.json")}`
         : `  ${c.dim(ui.sym.dot)} ${rest[2] || "that"} is not in ~/.arcflare/mcp.json`);
       return;
@@ -1811,7 +1894,11 @@ async function storeCommand(cfg, argv) {
             if (m.argument.required && !extra.length) { console.log(`  ${c.dim("cancelled: it needs " + m.argument.name)}`); continue; }
           }
           await addMcp(id, extra);
-        } else if (act === "rm") console.log(store.removeMcp(id) ? `  ${c.green(ui.sym.ok)} removed ${id}` : `  ${c.dim("not removed")}`);
+        } else if (act === "rm") {
+          let removed;
+          try { removed = store.removeMcp(id); } catch (e) { console.log(`  ${c.red(ui.sym.fail)} ${e.message}`); continue; }
+          console.log(removed ? `  ${c.green(ui.sym.ok)} removed ${id}` : `  ${c.dim("not removed")}`);
+        }
       }
     }
   }
@@ -2032,6 +2119,7 @@ async function main() {
     case "serve": {
       const i = argv.indexOf("--port");
       const port = i >= 0 ? Number(argv[i + 1]) : portFor(cfg);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) die(`not a port: "${argv[i + 1] ?? ""}"`);
       await ensureServer(cfg, { port, restart: argv.includes("--restart") });
       console.log(`  ${c.dim("OpenAI endpoint:")} http://127.0.0.1:${port}/v1`);
       return;
@@ -2674,9 +2762,20 @@ async function main() {
         }
         return;
       }
+      if (argv[1] === "lmruntime") {
+        // LM Studio's llama.cpp build under ArcFlare's own router, following LM Studio's selected runtime.
+        const exe = lmstudio.runtimeServer();
+        if (!exe) die("LM Studio's runtime was not found. Install LM Studio, open it once, and pick a runtime in it");
+        if (usesLmStudio(cfg)) lmstudio.stop(cfg);
+        saveConfig({ ...cfg, engine: undefined, llamaServer: engine.LMSTUDIO_RUNTIME, backend: undefined });
+        console.log(`  ${c.green(ui.sym.ok)} engine set to ${c.accent("LM Studio's llama.cpp")} ${c.dim(exe)}`);
+        console.log(`  ${c.dim("It follows the runtime LM Studio has selected. It cannot download from Hugging Face; use")} ${c.accent("arcflare pull")}`);
+        return;
+      }
       if (argv[1] === "llamacpp" || argv[1] === "llama.cpp" || argv[1] === "llama-server") {
         if (usesLmStudio(cfg)) lmstudio.stop(cfg);
-        saveConfig({ ...cfg, engine: undefined });
+        saveConfig({ ...cfg, engine: undefined,
+          llamaServer: cfg.llamaServer === engine.LMSTUDIO_RUNTIME ? undefined : cfg.llamaServer });
         console.log(`  ${c.green(ui.sym.ok)} engine set to ${c.accent("llama.cpp")} ${c.dim("(ArcFlare's own llama-server)")}`);
         return;
       }
@@ -2704,6 +2803,7 @@ async function main() {
       else console.log(`  ${c.red(ui.sym.fail)} llama.cpp isn't installed: ${c.accent("arcflare engine install")}`);
       console.log(c.dim("  arcflare engine install [--vulkan|--cuda|--cpu|--rocm]   download llama.cpp for this machine"));
       console.log(c.dim("  arcflare engine lmstudio [--lms <path>] [--port N]     run models in LM Studio instead"));
+      console.log(c.dim("  arcflare engine lmruntime                              use LM Studio's llama.cpp build with ArcFlare"));
       return;
     }
 

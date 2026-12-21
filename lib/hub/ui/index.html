@@ -202,11 +202,11 @@
           <div class="dev-top phone-top">
             <div class="dev-body">
               <p class="dev-name">Mute calls and sounds</p>
-              <p class="dev-meta sub">When on, agents cannot ring this phone and their notices arrive without sound.</p>
+              <p class="dev-meta sub">When on, only emergency calls from agents ring, and notices arrive without sound.</p>
             </div>
             <label class="switch"><input id="phone-mute" type="checkbox" role="switch" aria-label="Mute calls and sounds from agents"><span class="switch-ui" aria-hidden="true"></span></label>
           </div>
-          <p class="dev-meta sub">Agents may ring and make sounds only between these times.</p>
+          <p class="dev-meta sub">Agents may ring and make sounds only between these times, except for emergency calls.</p>
           <div class="hours-row">
             <input id="phone-from" type="time" aria-label="From">
             <span class="dev-meta">to</span>
@@ -214,10 +214,22 @@
           </div>
           <label class="dev-meta sub voice-label" for="phone-voice">The agent's voice on calls</label>
           <select id="phone-voice" class="model-select field-select"></select>
+          <div id="voice-describe-row" hidden>
+            <label class="dev-meta sub voice-label" for="voice-describe">Describe the voice</label>
+            <div class="hours-row">
+              <input id="voice-describe" type="text" maxlength="1000" placeholder="A calm, low voice with a British accent">
+              <button id="voice-describe-save" class="btn outline sm" type="button">Save</button>
+            </div>
+          </div>
           <div id="ringtone-row" class="hours-row" hidden>
-            <p class="dev-meta ringtone-name">Ringtone: <span id="ringtone-title"></span></p>
+            <p class="dev-meta ringtone-name">Check-in tone: <span id="ringtone-title"></span></p>
             <button id="ringtone-pick" class="btn outline sm" type="button">Change</button>
             <button id="ringtone-test" class="btn outline sm" type="button">Test</button>
+          </div>
+          <div id="ringtone-row-emergency" class="hours-row" hidden>
+            <p class="dev-meta ringtone-name">Emergency tone: <span id="ringtone-title-emergency"></span></p>
+            <button id="ringtone-pick-emergency" class="btn outline sm" type="button">Change</button>
+            <button id="ringtone-test-emergency" class="btn outline sm" type="button">Test</button>
           </div>
           <p id="phone-note" class="dev-meta sub" hidden></p>
         </div>

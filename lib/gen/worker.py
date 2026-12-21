@@ -1,4 +1,4 @@
-"""ArcFlare's generation worker: image (or text) -> 3D mesh.
+"""ArcFlare's generation worker: image (or text) -> 3D mesh, text -> speech, text or image -> video.
 
 Spawned by lib/gen/index.js with one argument, a JSON spec file. Writes one
 JSON object per line to stdout -- {"event": "stage" | "info" | "done" | "error"}
@@ -108,6 +108,9 @@ FAMILY_IMPORTS = {
     "chatterbox": ["chatterbox.tts"],
     "voxcpm": ["voxcpm", "soundfile"],
     "outetts": ["outetts"],
+    "whisper": ["transformers", "librosa", "soundfile"],
+    "wan-ti2v": ["diffusers", "cv2"],
+    "cogvideox": ["diffusers", "cv2"],
 }
 
 
@@ -116,9 +119,10 @@ def do_check(spec):
     problems = []
     if not info.get("torch"):
         problems.append("torch is not installed: " + info.get("error", ""))
-    elif info.get("device") == "cpu":
-        problems.append("torch sees no GPU -- generation will run on the CPU and take many minutes")
     family = spec.get("family")
+    if info.get("torch") and info.get("device") == "cpu":
+        problems.append("torch sees no GPU -- " + ("Whisper needs one, so its weights were not downloaded" if family == "whisper"
+                        else "generation will run on the CPU and take many minutes"))
     imports = {}
     for mod in FAMILY_IMPORTS.get(family, []):
         try:
@@ -513,6 +517,136 @@ TTS = {
 }
 
 
+# ------------------------------------------------------------------- video --
+#
+# diffusers pipelines, each following its model card's own example. Frames come
+# back as PIL images (CogVideoX) or one float array in [0, 1] (Wan); finish_video()
+# takes either, and measures what was actually written.
+
+# Wan's card recommends this negative prompt.
+WAN_NEGATIVE = ("色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，"
+                "丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，"
+                "杂乱的背景，三条腿，背景人很多，倒着走")
+
+
+def frame_to_uint8(frame):
+    import numpy as np
+    a = np.asarray(frame)
+    if a.dtype != np.uint8:
+        a = (np.clip(a, 0.0, 1.0) * 255.0).round().astype(np.uint8)
+    return a
+
+
+def finish_video(frames, spec, **extra):
+    import cv2
+    out = spec["out"]
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    stage("export", file=out)
+    arr = [frame_to_uint8(f) for f in frames]
+    if not arr:
+        raise RuntimeError("the model produced no frames")
+    h, w = arr[0].shape[:2]
+    writer = cv2.VideoWriter(out, cv2.VideoWriter_fourcc(*"mp4v"), spec["fps"], (w, h))
+    if not writer.isOpened():
+        raise RuntimeError("could not open an mp4 writer for " + out)
+    for a in arr:
+        writer.write(cv2.cvtColor(a, cv2.COLOR_RGB2BGR))
+    writer.release()
+    emit("done", file=out, frames=len(arr), fps=spec["fps"], width=int(w), height=int(h),
+         seconds=round(len(arr) / spec["fps"], 2), **extra)
+
+
+def place_pipeline(pipe, device, sequential_below=None):
+    """Put a pipeline where it fits. Under 40 GB the parts take turns on the GPU; under `sequential_below` they
+    take turns layer by layer, which is the slowest setting and the only one a small card can run."""
+    if not device.startswith("cuda"):
+        return pipe.to(device)
+    import torch
+    total = torch.cuda.get_device_properties(0).total_memory / 1e9
+    if sequential_below and total < sequential_below:
+        pipe.enable_sequential_cpu_offload()
+    elif total < 40:
+        pipe.enable_model_cpu_offload()
+    else:
+        pipe.to(device)
+    return pipe
+
+
+def step_progress(steps):
+    def cb(pipe, i, t, kwargs):
+        stage("denoise", step=i + 1, steps=steps)
+        return kwargs
+    return cb
+
+
+def video_wan(spec, device):
+    import torch
+    from PIL import Image
+    from diffusers import AutoencoderKLWan, WanImageToVideoPipeline, WanPipeline
+
+    gpu = device.startswith("cuda")
+    image = Image.open(spec["image"]).convert("RGB") if spec.get("image") else None
+    width, height = spec["width"], spec["height"]
+    # The card allows 1280x704 or 704x1280; a portrait picture gets the portrait size unless one was asked for.
+    if image is not None and not spec.get("sizeGiven") and image.height > image.width:
+        width, height = height, width
+
+    def load():
+        # The card loads the VAE in float32 and the rest in bfloat16.
+        vae = AutoencoderKLWan.from_pretrained(spec["hf"], subfolder="vae", torch_dtype=torch.float32)
+        cls = WanImageToVideoPipeline if image is not None else WanPipeline
+        pipe = cls.from_pretrained(spec["hf"], vae=vae, torch_dtype=torch.bfloat16 if gpu else torch.float32)
+        return place_pipeline(pipe, device)
+
+    stage("load-model", repo=spec["hf"])
+    pipe = cached(("wan-ti2v", image is not None, spec["hf"], device), load)
+    kw = {"prompt": spec.get("prompt") or "", "negative_prompt": WAN_NEGATIVE, "height": height, "width": width,
+          "num_frames": spec["frames"], "guidance_scale": spec["guidance"], "num_inference_steps": spec["steps"],
+          "generator": torch.Generator("cpu").manual_seed(spec["seed"]),
+          "callback_on_step_end": step_progress(spec["steps"])}
+    if image is not None:
+        kw["image"] = image
+    stage("denoise", step=0, steps=spec["steps"])
+    frames = pipe(**kw).frames[0]
+    finish_video(frames, spec, device=device)
+
+
+def video_cogvideox(spec, device):
+    import torch
+    from PIL import Image
+    from diffusers import CogVideoXImageToVideoPipeline, CogVideoXPipeline
+
+    gpu = device.startswith("cuda")
+    image = Image.open(spec["image"]).convert("RGB") if spec.get("image") else None
+
+    def load():
+        cls = CogVideoXImageToVideoPipeline if image is not None else CogVideoXPipeline
+        pipe = cls.from_pretrained(spec["hf"], torch_dtype=torch.bfloat16 if gpu else torch.float32)
+        # The card's own memory settings: 24 GB or less goes layer by layer, and the VAE decodes in tiles.
+        place_pipeline(pipe, device, sequential_below=24)
+        pipe.vae.enable_tiling()
+        pipe.vae.enable_slicing()
+        return pipe
+
+    stage("load-model", repo=spec["hf"])
+    pipe = cached(("cogvideox", image is not None, spec["hf"], device), load)
+    kw = {"prompt": spec.get("prompt") or "", "num_videos_per_prompt": 1, "num_inference_steps": spec["steps"],
+          "num_frames": spec["frames"], "guidance_scale": spec["guidance"],
+          "generator": torch.Generator("cpu").manual_seed(spec["seed"]),
+          "callback_on_step_end": step_progress(spec["steps"])}
+    if image is not None:
+        kw["image"] = image
+    stage("denoise", step=0, steps=spec["steps"])
+    frames = pipe(**kw).frames[0]
+    finish_video(frames, spec, device=device)
+
+
+VIDEO = {
+    "wan-ti2v": video_wan,
+    "cogvideox": video_cogvideox,
+}
+
+
 # ---------------------------------------------------------------------- main --
 
 def run(spec):
@@ -525,6 +659,10 @@ def run(spec):
         if family not in TTS:
             raise ValueError(f"unknown speech family {family!r}")
         return TTS[family](spec, device)
+    if spec.get("action") == "video":
+        if family not in VIDEO:
+            raise ValueError(f"unknown video family {family!r}")
+        return VIDEO[family](spec, device)
     if family.startswith("hunyuan"):
         return gen_hunyuan(spec, device)
     if family == "triposr":
@@ -535,7 +673,7 @@ def run(spec):
 def error_message(e):
     msg = f"{type(e).__name__}: {e}"
     if "out of memory" in str(e).lower():
-        msg += " -- try a smaller model, a lower --octree, or close what else is on the GPU"
+        msg += " -- try a smaller model, a lower --octree (3D) or a smaller --size or fewer --frames (video), or close what else is on the GPU"
     return msg
 
 

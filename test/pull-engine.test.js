@@ -181,6 +181,21 @@ test("download starts over when the server ignores Range", async () => {
   } finally { s.close(); }
 });
 
+test("download starts over when a stale partial file gets 416", async () => {
+  const s = http.createServer((req, res) => {
+    if (req.headers.range) { res.writeHead(416); return res.end(); }
+    res.writeHead(200, { "Content-Length": BODY.length });
+    res.end(BODY);
+  });
+  await new Promise((r) => s.listen(0, "127.0.0.1", r));
+  try {
+    const dest = tmpFile("m.gguf");
+    fs.writeFileSync(dest + ".part", Buffer.alloc(5000, 7));
+    await dl.download(`http://127.0.0.1:${s.address().port}/file`, dest, { sha256: SHA });
+    assert.ok(fs.readFileSync(dest).equals(BODY));
+  } finally { s.close(); }
+});
+
 test("download rejects a corrupted file and leaves no partial behind", async () => {
   const { s, url } = await server();
   try {

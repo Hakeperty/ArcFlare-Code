@@ -30,9 +30,9 @@ const FAKE_APP = () => {
 
 /**
  * A hub with one owner account and calls, and a signed-in phone-sized page on it.
- * before(calls) runs before the page opens; app: the page is given the app's player; clock: page.clock is installed.
+ * before(calls) runs before the page opens; beforeLogin(page) runs before it loads; app: the page is given the app's player; clock: page.clock is installed.
  */
-async function phone(t, { before, app, clock } = {}) {
+async function phone(t, { before, app, clock, beforeLogin, settings } = {}) {
   const { AuthStore } = require("../lib/hub/auth");
   const { Supervisor } = require("../lib/hub/supervisor");
   const { createHubServer } = require("../lib/hub/server");
@@ -45,12 +45,13 @@ async function phone(t, { before, app, clock } = {}) {
   const calls = new CallBox({ dir: path.join(dir, "calls"), synth: async (text, file) => { fs.writeFileSync(file, "RIFF" + text); return true; } });
   if (before) await before(calls);
   const questions = new L.QuestionBox();
-  const hub = createHubServer({ auth, supervisor, config: { roots: [dir] }, local: { token: L.ensureToken(dir), questions, calls, api: async () => {} } });
+  const hub = createHubServer({ auth, supervisor, config: { roots: [dir] }, settings, local: { token: L.ensureToken(dir), questions, calls, api: async () => {} } });
   const { port } = await hub.listen({ port: 0, host: "127.0.0.1" });
   const browser = await pw.chromium.launch();
   t.after(async () => { await browser.close(); await hub.close(); });
   const page = await (await browser.newContext(pw.devices["Pixel 7"])).newPage();
   if (app) await page.addInitScript(FAKE_APP);
+  if (beforeLogin) await beforeLogin(page);
   if (clock) await page.clock.install();   // the page's timers can be run ahead
   await page.goto(`http://127.0.0.1:${port}/`);
   await page.fill("#login-user", "owner");
@@ -112,11 +113,14 @@ test("past calls on Tools: newest first, what was said, and in the app the kept 
       calls.end(missed);
       await new Promise((r) => setTimeout(r, 5));   // a later start time, so the order is known
       const id = calls.start({ say: "Deploy now?", from: "Claude Code" }).id;
+      await calls.line(id, 0, 0, 1000);   // the phone rings, and can answer, once the line is made
       calls.answer(id);
       calls.reply(id, "Yes", "text");
       calls.hangUp(id, []);
       await new Promise((r) => setTimeout(r, 5));
-      calls.decline(calls.start({ say: "Merge it?", from: "Aider" }).id, "Ask the user group first");
+      const last = calls.start({ say: "Merge it?", from: "Aider" }).id;
+      await calls.line(last, 0, 0, 1000);
+      calls.decline(last, "Ask the user group first");
     },
   });
   await page.click("#tab-tools");
@@ -454,4 +458,51 @@ test("a question covered by a call comes back when the call ends", { skip }, asy
   await page.locator("#sheet-call").waitFor({ state: "hidden", timeout: 10000 });
   await page.locator("#sheet-question").waitFor({ state: "visible" });
   assert.strictEqual(await page.textContent("#question-text"), "Which branch?");
+});
+
+// The call list asked for at sign-in can answer after a call has rung: that answer (no call) must not close the ringing call.
+test("a call that rings while the list of calls is on its way is not shown as missed", { skip }, async (t) => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const { page, calls } = await phone(t, {
+    beforeLogin: (p) => p.route("**/api/calls", async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      const res = await route.fetch();   // the hub's answer is read now, and handed over after the call has started
+      await gate;
+      await route.fulfill({ response: res });
+    }),
+  });
+  calls.start({ say: "Quick question.", from: "Codex" });
+  await page.locator("#call-ringing").waitFor({ state: "visible" });
+  release();
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(await page.isVisible("#call-ringing"), "the older list closed the ringing call");
+  assert.ok(!(await page.isVisible("#call-error")));
+});
+
+test("a voice made from a description is chosen on Tools by typing the description", { skip }, async (t) => {
+  const { HubSettings } = require("../lib/hub/settings");
+  const MODELS = [
+    { id: "kokoro", kind: "tts", label: "Kokoro 82M", voices: ["af_heart"], defaultVoice: "af_heart" },
+    { id: "design", kind: "tts", label: "Voice design", voices: [], instruct: true, needsInstruct: true },
+  ];
+  const settings = new HubSettings({ dir: fs.mkdtempSync(path.join(TMP, "set-")), gen: { MODELS, kindOf: (m) => m.kind, installed: () => true } });
+  settings.setPhone({ voice: { model: "design", instruct: "a calm voice", lang: "English" } });
+  const { page } = await phone(t, { settings });
+  await page.click("#tab-tools");
+  await page.locator("#voice-describe").waitFor({ state: "visible" });
+  assert.strictEqual(await page.inputValue("#voice-describe"), "a calm voice");
+  await page.selectOption("#phone-voice", "kokoro|af_heart");
+  await until(() => settings.phone().voice.model === "kokoro", "the preset voice was not saved");
+  await page.locator("#voice-describe").waitFor({ state: "hidden" });
+
+  await page.selectOption("#phone-voice", "design|");   // nothing is saved, and no error shown, until it is described
+  await page.click("#voice-describe-save");
+  await page.locator("#tools-error", { hasText: "Describe the voice first" }).waitFor();
+  assert.strictEqual(settings.phone().voice.model, "kokoro");
+  await page.fill("#voice-describe", "a low voice, slow");
+  await page.click("#voice-describe-save");
+  await until(() => settings.phone().voice.model === "design", "the described voice was not saved");
+  assert.strictEqual(settings.phone().voice.instruct, "a low voice, slow");
+  assert.ok(!(await page.isVisible("#tools-error")));
 });

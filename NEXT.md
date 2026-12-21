@@ -1,27 +1,20 @@
 # Next updates for the CLI and the phone app
 
 What is waiting, in order, and what to do for each. Update this file in the same commit as the work it describes.
-Last checked: 2026-11-15.
+Last checked: 2026-12-21 (sections 1, 2 and 7).
 
-## 1. Land AI on the phone on main
+## 1. Release CLI 1.5.0
 
-The phone call work (one-tap answers, the call list, missed-call messages, timed calls, updates from arcflare.net)
-is on main since pull request #18. Branch `ccr-0fc581e7-7ocf3s` is main plus Local AI (Arc Pocket). The site's branch
-of the same name has its pages, its post and the signed 1.0.457825 download.
+The version and `release-notes/1.5.0.md` are ready on `claude/clever-ptolemy-hwepiz`. Merging it to main publishes the
+release. Merge this repo before the desktop app, whose release build takes the engine from this main.
 
-Do: merge the pull requests from `ccr-0fc581e7-7ocf3s` in this repo and in the site repo, then delete
-`ccr-567071cc-cm0onr` and `ccr-35d915d6-r4870h`, which are fully contained in it.
+`arcflare engine lmruntime` ships in it: the owner said to keep it on 2026-12-21, knowing that it reads LM Studio's
+private settings and that LM Studio's App Terms allow integration only "through Company published interfaces". If LM
+Studio objects, remove it together with its post and its row on the commands page.
 
-## 2. Release CLI 1.3.0
+## 2. Not tried on real hardware
 
-1.2.0 (2026-11-08) has no calls from agents. Everything since then is unreleased.
-
-Do, after step 1 ([rule 3](rules/03-changelog.md)):
-
-1. Bump `package.json` in its own commit: `CLI 1.3.0: Agents can call your phone`.
-2. Write the release notes: every user-visible change since 1.2.0, one line each.
-3. Update the version examples in the site's `app/docs/updates/page.tsx`.
-4. Write the release post. Posts tagged `phone` get the phone panda by themselves.
+`arcflare gen video` on a GPU, Whisper after a call, and the two call tones on a phone.
 
 ## 3. Run the Android app on a real phone
 
@@ -72,9 +65,9 @@ Each is ahead of main and was never merged. Merge it, take what is still useful,
 | `ccr-40e1a41c-rg18yz` | 2026-11-10 | `arcflare auto` |
 | `ccr-882eaf18-777klu` | 2026-10-11 | Bundled model hub snapshot |
 | `ccr-f1048945-e81rq0` | 2026-10-09 | Kitten TTS 0.8 |
-| `claude/app-design-blog-model-optimization-0r2qmy` | 2026-11-12 | Sponsor button |
-| `claude/ui-review-workflow-optimize-3krdjx` | 2026-11-10 | Phone UI layout fixes (13 commits) |
 | `lmstudio-engine` | 2026-11-06 | LM Studio engine |
+| `claude/ui-review-workflow-optimize-3krdjx` | 2026-11-10 | Phone UI and small fixes. Three are ported; 47d066e, 6a02098, 13f218e, 33a29bc, d2d4439, 8c402cc and 7e676f4 still have to be compared with today's code |
+| `claude/app-design-blog-model-optimization-0r2qmy` | 2026-11-12 | Only the Sponsor button is left |
 
 ## 8. AI on the phone: what is done and what comes next
 

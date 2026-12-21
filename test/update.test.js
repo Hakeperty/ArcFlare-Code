@@ -142,3 +142,18 @@ test("update succeeds even when your edit collides with the new version, and kee
   assert.match(gitIn(fx.user, "stash", "list"), /arcflare-update/);
   assert.strictEqual(gitIn(fx.user, "status", "--porcelain", "--untracked-files=no").trim(), "");
 });
+
+test("pre-release numbers compare as numbers: rc.10 is newer than rc.2", () => {
+  assert.strictEqual(upd.compareVersions("1.2.0-rc.10", "1.2.0-rc.2"), 1);
+  assert.strictEqual(upd.compareVersions("1.2.0-rc.2", "1.2.0-rc.10"), -1);
+  assert.strictEqual(upd.compareVersions("1.2.0-rc.2", "1.2.0-rc.2"), 0);
+  assert.strictEqual(upd.compareVersions("1.2.0-rc.1", "1.2.0-rc.1.1"), -1);
+});
+
+test("an offline folder with a broken package.json is refused, not thrown", async () => {
+  const broken = fs.mkdtempSync(path.join(os.tmpdir(), "af-upd-broken-"));
+  fs.writeFileSync(path.join(broken, "package.json"), "{ not json");
+  const r = await upd.apply({ from: broken, log: () => {}, root: NOT_GIT });
+  assert.strictEqual(r.ok, false);
+  assert.match(r.message, /not an ArcFlare folder/);
+});

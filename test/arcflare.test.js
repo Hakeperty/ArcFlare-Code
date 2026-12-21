@@ -807,3 +807,53 @@ test("a projector named Model.mmproj-f16.gguf is paired with its model, not list
   assert.ok(found[0].mmproj && found[0].mmproj.endsWith("Dottest-3D.mmproj-f16.gguf"));
   fs.rmSync(d, { recursive: true, force: true });
 });
+
+test("a .gguf that is a link into blobs/, or a linked model folder, is found; a broken link is skipped", { skip: process.platform === "win32" ? "symlinks need rights on Windows" : false }, () => {
+  const d = tmpdir("symlink");
+  const snap = path.join(d, "models--Acme--Linktest-GGUF", "snapshots", "abc123");
+  fs.mkdirSync(snap, { recursive: true });
+  fs.mkdirSync(path.join(d, "models--Acme--Linktest-GGUF", "blobs"), { recursive: true });
+  const blob = path.join(d, "models--Acme--Linktest-GGUF", "blobs", "sha256-deadbeef");
+  fs.writeFileSync(blob, "x");
+  fs.symlinkSync(blob, path.join(snap, "Linktest-7B-Q4_K_M.gguf"));
+  fs.symlinkSync(path.join(d, "nowhere"), path.join(snap, "Broken-7B-Q4_K_M.gguf"));
+  const other = tmpdir("symlink-target");
+  put(other, "Linkeddir-3B-Q8_0.gguf");
+  const root = path.join(d, "linked");
+  fs.symlinkSync(other, root);
+
+  const names = discoverIn(d).map((m) => path.basename(m.file)).sort();
+  assert.deepStrictEqual(names, ["Linkeddir-3B-Q8_0.gguf", "Linktest-7B-Q4_K_M.gguf"]);
+  fs.rmSync(d, { recursive: true, force: true });
+  fs.rmSync(other, { recursive: true, force: true });
+});
+
+test("Hugging Face's own cache (HF_HUB_CACHE, HF_HOME) is searched for models", () => {
+  const hub = tmpdir("hfhub");
+  const home = tmpdir("hfhome");
+  fs.mkdirSync(path.join(home, "hub"));
+  const saved = { a: process.env.HF_HUB_CACHE, b: process.env.HF_HOME };
+  try {
+    process.env.HF_HUB_CACHE = hub;
+    assert.ok(models.roots().includes(path.resolve(hub)));
+    delete process.env.HF_HUB_CACHE;
+    process.env.HF_HOME = home;
+    assert.ok(models.roots().includes(path.resolve(home, "hub")));
+  } finally {
+    for (const [k, v] of [["HF_HUB_CACHE", saved.a], ["HF_HOME", saved.b]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    fs.rmSync(hub, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("serve --port with a non-port value is refused before anything starts", () => {
+  const { spawnSync } = require("child_process");
+  const home = tmpdir("serve-port");
+  for (const bad of [["--port", "abc"], ["--port"], ["--port", "99999"], ["--port", "0"]]) {
+    const r = spawnSync(process.execPath, [path.join(__dirname, "..", "bin", "arcflare.js"), "serve", ...bad],
+      { encoding: "utf8", env: { ...process.env, ARCFLARE_HOME: home }, timeout: 20000 });
+    assert.strictEqual(r.status, 1, bad.join(" "));
+    assert.match(r.stdout + r.stderr, /not a port/, bad.join(" "));
+  }
+  fs.rmSync(home, { recursive: true, force: true });
+});

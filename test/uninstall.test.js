@@ -77,6 +77,15 @@ test("harness configs that mention ArcFlare are reported with their backups, not
   assert.strictEqual(fs.readFileSync(cfgFile, "utf8"), '{"provider":{"arcflare":{}}}', "left exactly as it was");
 });
 
+test("an empty backup is reported as there having been no file before ArcFlare", () => {
+  const { root, home } = fakeHome();
+  const cfgFile = path.join(root, "opencode.json");
+  fs.writeFileSync(cfgFile, '{"provider":{"arcflare":{}}}');
+  fs.writeFileSync(cfgFile + ".arcflare-bak", "");
+  const plan = un.survey({ home, harnesses: [{ label: "OpenCode", configFile: () => cfgFile }] });
+  assert.strictEqual(plan.configs[0].noneBefore, true);
+});
+
 // --------------------------------------------------------------- execute ----
 
 test("executing removes ArcFlare's files and keeps pulled models", () => {

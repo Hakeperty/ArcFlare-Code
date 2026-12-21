@@ -35,3 +35,31 @@ test("a draft head inside the model file turns on draft-mtp without a draft file
   assert.match(t, /spec-type = draft-mtp/);
   assert.ok(!/model-draft|ngram/.test(t));
 });
+
+test("a model too big for the GPU gets n-gpu-layers auto, so llama.cpp's --fit can put part of it on the CPU", () => {
+  serve.writePresetFor({ id: "m:q6", file: "/x/m.gguf" }, 8192, "f16", 512, true);
+  assert.match(read(), /\[m:q6\][\s\S]*n-gpu-layers = 99/);
+  serve.writePresetFor({ id: "m:q6", file: "/x/m.gguf" }, 8192, "f16", 512, true, "auto");
+  const t = read();
+  assert.match(t, /\[\*\][^[]*n-gpu-layers = 99/); // other models keep the global
+  assert.match(t, /\[m:q6\][\s\S]*n-gpu-layers = auto/);
+});
+
+test("a port held by another program is named with both ways out, also when it does not speak HTTP", async (t) => {
+  const net = require("net");
+  const exe = path.join(process.env.ARCFLARE_HOME, "llama-server");
+  fs.writeFileSync(exe, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const ollama = "HTTP/1.1 200 OK\r\nContent-Length: 17\r\nConnection: close\r\n\r\nOllama is running";
+  for (const [answer, who] of [[ollama, "Ollama"], ["SSH-2.0-x\r\n", "another program"]]) {
+    const server = net.createServer((s) => { s.on("error", () => {}); s.end(answer); });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    t.after(() => server.close());
+    const { port } = server.address();
+    await assert.rejects(serve.ensureServer({ port, llamaServer: exe }, { port }), (e) => {
+      assert.strictEqual(e.code, "PORT_IN_USE");
+      assert.ok(e.message.includes(`port ${port} is already in use by ${who}`), e.message);
+      assert.ok(e.message.includes(`"port": ${port + 1}`), e.message);
+      return true;
+    });
+  }
+});

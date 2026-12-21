@@ -54,6 +54,41 @@ test("edit_file does not overwrite a change made while it waited for approval", 
   fs.rmSync(d, { recursive: true, force: true });
 });
 
+// Without the second check the read after approval blocks on the pipe and the CLI hangs.
+test("edit_file does not hang when the file became a named pipe while it waited", { skip: process.platform === "win32" }, async () => {
+  const d = tmpdir("edit-fifo");
+  const f = path.join(d, "a.txt");
+  fs.writeFileSync(f, "one\n");
+  const swap = async () => { fs.rmSync(f); require("child_process").execFileSync("mkfifo", [f]); return true; };
+  try {
+    const out = await tools.makeExecutor({ cwd: d, approve: swap })("edit_file", { path: "a.txt", old_string: "one", new_string: "ONE" });
+    assert.match(out, /changed while this edit waited/);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("a file tool call with a missing or empty argument is refused and changes nothing", async () => {
+  const d = tmpdir("args");
+  const f = path.join(d, "a.txt");
+  fs.writeFileSync(f, "abc");
+  const exec = tools.makeExecutor({ cwd: d });
+  // These used to write "aXbXc", "aundefinedc", "a,c", an empty file and a file called "undefined".
+  assert.match(await exec("edit_file", { path: "a.txt", old_string: "", new_string: "X", replace_all: true }), /^ERROR: old_string is empty/);
+  assert.match(await exec("edit_file", { path: "a.txt", old_string: "b" }), /^ERROR: edit_file needs "new_string" as a string/);
+  assert.match(await exec("edit_file", { path: "a.txt", old_string: "b", replace_all: true }), /^ERROR: edit_file needs "new_string"/);
+  assert.match(await exec("write_file", { path: "a.txt" }), /^ERROR: write_file needs "content"/);
+  assert.match(await exec("write_file", { path: "a.txt", content: { a: 1 } }), /^ERROR: write_file needs "content" as a string/);
+  assert.match(await exec("write_file", { content: "x" }), /^ERROR: write_file needs "path"/);
+  assert.match(await exec("bash", {}), /^ERROR: bash needs "command"/);
+  assert.strictEqual(fs.readFileSync(f, "utf8"), "abc");
+  assert.deepStrictEqual(fs.readdirSync(d), ["a.txt"]);
+  // Empty text on purpose still works, and so does listing without a path.
+  assert.match(await exec("edit_file", { path: "a.txt", old_string: "b", new_string: "" }), /^edited /);
+  assert.strictEqual(fs.readFileSync(f, "utf8"), "ac");
+  assert.match(await exec("write_file", { path: "a.txt", content: "" }), /\(0 bytes\)/);
+  assert.strictEqual(await exec("list_dir", {}), "a.txt");
+  fs.rmSync(d, { recursive: true, force: true });
+});
+
 test("edit_file reports a missing target rather than appending", async () => {
   const d = tmpdir("edit2");
   fs.writeFileSync(path.join(d, "a.txt"), "hello\n");
@@ -88,6 +123,25 @@ test("an ordinary shell command still runs", async () => {
   const exec = tools.makeExecutor({ cwd: os.tmpdir() });
   const out = await exec("bash", { command: "echo arcflare-ok" });
   assert.match(out, /arcflare-ok/);
+});
+
+test("a command that fails after printing something is marked as failed, not passed", async () => {
+  const { renderEvent } = require("../lib/agent/run");
+  const ui = require("../lib/ui");
+  const exec = tools.makeExecutor({ cwd: os.tmpdir() });
+  const mark = async (command, more) => {
+    const out = await exec("bash", { command, ...more });
+    const real = process.stdout.write;
+    let drawn = "";
+    process.stdout.write = (s) => { drawn += s; return true; };
+    try { renderEvent({ type: "tool_result", name: "bash", out }, {}); } finally { process.stdout.write = real; }
+    return drawn.replace(/\x1b\[[0-9;]*m/g, "").trim()[0];
+  };
+  assert.strictEqual(await mark("echo building; exit 2"), ui.sym.warn);
+  assert.strictEqual(await mark("exit 3"), ui.sym.warn);
+  assert.strictEqual(await mark("echo waiting; sleep 5", { timeout_ms: 200 }), ui.sym.warn);
+  assert.strictEqual(await mark("echo ok"), ui.sym.ok);
+  assert.strictEqual(await mark("echo start; echo 'saw [exit 2] in the log'"), ui.sym.ok);
 });
 
 test("a declined approval blocks the command", async () => {
@@ -147,6 +201,22 @@ test("compaction explains what it did", () => {
   const r = ctxmod.compact(m, 500);
   assert.ok(r.actions.length > 0);
   assert.ok(r.actions.every((a) => typeof a === "string"));
+});
+
+// Trimming to just under the limit put the next step over it again, and every trim rewrites early messages, which
+// makes llama.cpp read the whole conversation again.
+test("once the window is full, compaction is rare, not every step", () => {
+  let m = [{ role: "system", content: "sys" }, { role: "user", content: "go" }];
+  let compactions = 0;
+  for (let i = 0; i < 60; i++) {
+    m.push({ role: "assistant", content: "", tool_calls: [{ id: "t" + i, function: { name: "read_file", arguments: "{}" } }] });
+    m.push({ role: "tool", tool_call_id: "t" + i, content: "x".repeat(2000) });
+    const r = ctxmod.compact(m, 12000);
+    if (r.changed) compactions++;
+    m = r.messages;
+    assert.ok(ctxmod.totalTokens(m) <= 12000);
+  }
+  assert.ok(compactions >= 1 && compactions <= 12, `${compactions} compactions in 60 steps`);
 });
 
 test("token estimate is in a sane range", () => {
@@ -723,4 +793,40 @@ test("remote approval refuses a command too long to show in full", async () => {
   assert.strictEqual(ok, false);
   assert.ok(!events.some((e) => e.type === "approval"), "nothing truncated was shown for approval");
   assert.match(events[0].reason, /too long/);
+});
+
+test("read_file and edit_file refuse files too big to load, and devices that never end", async () => {
+  const d = tmpdir("big");
+  const run = tools.makeExecutor({ cwd: d, approveWrites: false });
+  const big = path.join(d, "big.log");
+  fs.writeFileSync(big, "needle\n");
+  fs.truncateSync(big, 20 * 1024 * 1024); // sparse: costs no disk
+  assert.match(await run("read_file", { path: "big.log" }), /^ERROR: .*limit is/);
+  assert.match(await run("edit_file", { path: "big.log", old_string: "needle", new_string: "x" }), /^ERROR: .*limit is/);
+  assert.strictEqual(fs.statSync(big).size, 20 * 1024 * 1024, "the file was not rewritten");
+  fs.writeFileSync(path.join(d, "small.txt"), "fine");
+  assert.match(await run("read_file", { path: "small.txt" }), /fine/);
+  if (process.platform !== "win32") {
+    assert.match(await run("read_file", { path: "/dev/null" }), /^ERROR: .*not a regular file/);
+  }
+  fs.rmSync(d, { recursive: true, force: true });
+});
+
+test("grep skips a named pipe in the folder instead of hanging on it", { skip: process.platform === "win32" }, async () => {
+  const d = tmpdir("fifo");
+  require("child_process").execFileSync("mkfifo", [path.join(d, "pipe")]);
+  fs.writeFileSync(path.join(d, "a.txt"), "needle here\n");
+  // Without the fix the read blocks synchronously, so the test hangs rather than fails: no timer could fire.
+  try {
+    assert.match(await tools.makeExecutor({ cwd: d })("grep", { pattern: "needle" }), /a\.txt:1/);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+// Each part of the bar was rounded and drawn on its own, so a full window ran past the end of the line.
+test("the /context bar is one width whether the window is empty, full or overfull", () => {
+  const { contextBar } = require("../lib/agent/run");
+  const cells = (conversation, window = 8000) =>
+    (contextBar({ system: 400, notes: 300, skills: 100, mcp: 50, tools: 900, conversation, window }, 32).split("\n")[0].match(/[█░]/g) || []).length;
+  for (const n of [0, 2000, 6250, 7000, 14000, 90000]) assert.strictEqual(cells(n), 32, `conversation of ${n}`);
+  assert.match(contextBar({ system: 0, notes: 0, skills: 0, mcp: 0, tools: 0, conversation: 16000, window: 8000 }), /200%/);
 });
