@@ -166,6 +166,25 @@ test("an empty or whitespace-only mcp.json counts as empty, not as unreadable", 
   fs.rmSync(d, { recursive: true, force: true });
 });
 
+test("an mcp.json saved with a byte-order mark still works for the agent, the phone hub, the store and mcp --install", () => {
+  const d = tmpdir("mcp-bom");
+  const home = path.join(d, ".arcflare");
+  fs.mkdirSync(home);
+  const f = path.join(home, "mcp.json");
+  const save = () => fs.writeFileSync(f, '\uFEFF{"mcpServers":{"mine":{"command":"x"}}}');
+  save();
+  assert.ok(require("../lib/agent/mcp").loadMcpConfig(d).servers.mine);
+  assert.ok(require("../lib/hub/mcphub").loadHomeConfig({ home, userHome: d }).servers.mine);
+  require("../lib/store").addMcp({ id: "e", name: "E", command: "npx", args: ["e"] }, { home });
+  assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(f, "utf8")).mcpServers), ["mine", "e"]);
+  save();
+  const r = spawnSync(process.execPath, [path.join(__dirname, "..", "bin", "arcflare.js"), "mcp", "--install", "--yes"],
+    { env: { ...process.env, HOME: d, USERPROFILE: d, ARCFLARE_HOME: home, NO_COLOR: "1" }, encoding: "utf8" });
+  assert.strictEqual(r.status, 0, r.stderr + r.stdout);
+  assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(f, "utf8")).mcpServers), ["mine", "arcflare"]);
+  fs.rmSync(d, { recursive: true, force: true });
+});
+
 test("the store menu prints why a server could not be removed instead of crashing", { skip: process.platform === "win32" || spawnSync("python3", ["-V"]).error ? "needs python3 and a pty" : false }, () => {
   const store = require("../lib/store");
   const d = tmpdir("menu-rm");
