@@ -49,7 +49,7 @@ test("a private IPv4 address written inside an IPv6 one is refused too", async (
     await assert.rejects(web.checkUrl(`http://[${ip}]/`, { lookup: publicDns }), /this machine or this network/, ip);
     await assert.rejects(web.checkUrl("http://example.com/", { lookup: async () => [{ address: ip, family: 6 }] }), /this machine or this network/, `DNS: ${ip}`);
   }
-  for (const ip of ["::", "::1", "fe80::1%eth0", "fd00::1", "ff02::1"]) assert.strictEqual(web.privateIp(ip), true, ip);
+  for (const ip of ["::", "::1", "fe80::1%eth0", "fec0::1", "fd00::1", "ff02::1"]) assert.strictEqual(web.privateIp(ip), true, ip);
   for (const ip of ["::ffff:5db8:d822", "64:ff9b::5db8:d822", "2002:5db8:d822::1", "2606:4700:4700::1111", "2606:4700:0:0:0:0:0:1"]) {
     assert.strictEqual(web.privateIp(ip), false, ip);
   }
