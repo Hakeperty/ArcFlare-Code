@@ -346,8 +346,7 @@ async function ensureServer(cfg, opts = {}) {
     if (spin) spin.stop(`${c.green(ui.sym.ok)} ${engineName(cfg)} ready on ${c.accent("127.0.0.1:" + r.port)}`);
     return r;
   } catch (e) {
-    if (spin) spin.stop(c.red("✗ server did not come up"));
-    if (e.code === "NO_LMSTUDIO") die(e.message);
+    if (spin) spin.stop(c.red("✗ " + e.message));
     if (e.code === "NO_ENGINE") {
       if (await offerEngineInstall()) return ensureServer(loadConfig(), opts);
       die("llama.cpp isn't installed.\n" +
@@ -355,6 +354,7 @@ async function ensureServer(cfg, opts = {}) {
         `      ${c.accent("arcflare set-engine <path>")}  if you already have llama-server`);
     }
     if (e.log) console.log(c.dim(e.log));
+    if (!spin) die(e.message);
     process.exit(1);
   }
 }
@@ -672,8 +672,8 @@ async function prepareModel(cfg, model, ctx, cacheType) {
     },
   }).catch((e) => {
     if (spin) spin.stop(c.red("✗ " + e.message));
-    if (e.code === "NO_ENGINE" || e.code === "NO_LMSTUDIO") die(e.message);
     if (e.log) console.log(c.dim(e.log));
+    if (!spin) die(e.message);
     process.exit(1);
   });
   return r;
