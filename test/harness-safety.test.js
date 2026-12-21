@@ -18,6 +18,7 @@ test("a // or a ,} inside a string value is not treated as a comment or trailing
 });
 
 test("a string ending in an escaped backslash does not swallow the next value", () => {
+  assert.deepStrictEqual(harness.parseJsonc('\uFEFF{"a":1}'), { a: 1 }, "a byte-order mark first");
   const v = harness.parseJsonc('{"p":"C:\\\\dir\\\\","u":"http://a.b/c"}');
   assert.deepStrictEqual(v, { p: "C:\\dir\\", u: "http://a.b/c" });
 });
