@@ -113,11 +113,14 @@ test("past calls on Tools: newest first, what was said, and in the app the kept 
       calls.end(missed);
       await new Promise((r) => setTimeout(r, 5));   // a later start time, so the order is known
       const id = calls.start({ say: "Deploy now?", from: "Claude Code" }).id;
+      await calls.line(id, 0, 0, 1000);   // the phone rings, and can answer, once the line is made
       calls.answer(id);
       calls.reply(id, "Yes", "text");
       calls.hangUp(id, []);
       await new Promise((r) => setTimeout(r, 5));
-      calls.decline(calls.start({ say: "Merge it?", from: "Aider" }).id, "Ask the user group first");
+      const last = calls.start({ say: "Merge it?", from: "Aider" }).id;
+      await calls.line(last, 0, 0, 1000);
+      calls.decline(last, "Ask the user group first");
     },
   });
   await page.click("#tab-tools");
