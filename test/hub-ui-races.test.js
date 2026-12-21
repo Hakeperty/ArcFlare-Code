@@ -288,3 +288,17 @@ test("Delete on a chat works again after a failed delete", { skip }, async (t) =
   await page.locator("#chat-list button", { hasText: "Tap again to delete" }).click();
   await until(() => chats.list().length === 0, "the second delete did not go through");
 });
+
+test("a double tap on Sign in is one attempt", { skip }, async (t) => {
+  const { page } = await phone(t);
+  await page.evaluate(() => logout());
+  await page.locator("#view-login").waitFor({ state: "visible" });
+  let tries = 0;
+  await page.route("**/api/login", async (route) => { tries++; await new Promise((r) => setTimeout(r, 200)); await route.continue(); });
+  await page.fill("#login-user", "owner");
+  await page.fill("#login-pass", "wrong password here");
+  await page.evaluate(() => { const b = document.querySelector("#login-form button[type=submit]"); b.click(); b.click(); });
+  await page.locator("#login-error", { hasText: /\w/ }).waitFor();
+  assert.strictEqual(tries, 1);
+  assert.strictEqual(await page.isEnabled("#login-form button[type=submit]"), true, "the next try is possible");
+});
