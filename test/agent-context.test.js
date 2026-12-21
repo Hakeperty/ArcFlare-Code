@@ -168,3 +168,123 @@ test("a prompt refused twice ends the turn and says why", async (t) => {
   assert.strictEqual(f.bodies.length, 2, "asked again once, no more");
   assert.match(r.error, /exceeds the available context size/);
 });
+
+// ------------------------------------------------------------- summaries ----
+
+test("a long paste in the first request is shortened, not the work after it", () => {
+  const m = [{ role: "system", content: "sys" }, ...history(8, 300, "find the crash in this log:\n" + "z".repeat(30000) + "\nit is at the end")];
+  const r = ctxmod.compact(m, 6000);
+  assert.strictEqual(r.messages.length, m.length, "no turn was dropped");
+  assert.match(r.messages[1].content, /^find the crash[\s\S]*characters cut[\s\S]*it is at the end$/);
+});
+
+const isSummary = (body) => !!body.max_tokens;
+/** user, assistant, user...: tool calls and their results sit inside the assistant's side. */
+function assertOrder(messages) {
+  let prev = "assistant";
+  for (const [i, m] of messages.slice(1).entries()) {
+    if (m.role === "user") assert.notStrictEqual(prev, "user", `two user messages in a row at ${i + 1}`);
+    if (m.role === "assistant") assert.ok(prev === "user" || prev === "tool", `assistant after ${prev} at ${i + 1}`);
+    if (m.role === "tool") assert.ok(prev === "assistant" || prev === "tool", `a tool result after ${prev} at ${i + 1}`);
+    prev = m.role;
+  }
+}
+
+test("the first request and the current one survive any compaction", () => {
+  const m = [{ role: "system", content: "sys" }, ...history(10, 1500, "add a --json flag"),
+    { role: "user", content: "the current task" }, ...reads(Array(8).fill(1500))];
+  for (const budget of [600, 1500, 3000]) {
+    const r = ctxmod.compact(m, budget);
+    const asked = r.messages.filter((x) => x.role === "user").map((x) => x.content);
+    assert.ok(asked[0].startsWith("add a --json flag"), `first request lost at ${budget}`);
+    assert.ok(asked.includes("the current task"), `current request lost at ${budget}`);
+    assertOrder(r.messages);
+  }
+});
+
+test("dropped turns are replaced by a summary the model writes", async (t) => {
+  const f = await fake(t, (body) => isSummary(body) ? { content: "Task: the json flag. Files: list.js changed." } : {});
+  const agent = f.agent({ nCtx: 12288 });
+  agent.loadConversation(history(90, 400, "add a --json flag"));
+  assert.strictEqual((await agent.send("next one")).ok, true);
+
+  assert.strictEqual(f.bodies.length, 2);
+  const [ask, step] = f.bodies;
+  assert.ok(isSummary(ask));
+  assert.deepStrictEqual(ask.chat_template_kwargs, { enable_thinking: false });
+  assert.deepStrictEqual(ask.tools, step.tools, "the same tools, so the cached prefix is used");
+  assert.strictEqual(ask.messages[1].content, "add a --json flag", "asked after the conversation as the server has it");
+  assertOrder(ask.messages);
+
+  const first = step.messages[1].content;
+  assert.ok(first.startsWith("add a --json flag\n\n"));
+  assert.match(first, /Files: list\.js changed\./);
+  assert.strictEqual(step.messages.at(-1).content, "next one");
+  assertOrder(step.messages);
+  assert.ok(realSize(step) < 12288 - 4096);
+  const types = f.events.map((e) => e.type).filter((x) => /compact/.test(x));
+  assert.deepStrictEqual(types, ["compacting", "compact"]);
+  assert.ok(!f.events.some((e) => e.type === "content" && /Files: list/.test(e.text)), "the summary is not shown as an answer");
+});
+
+test("a second compaction replaces the summary instead of adding another", async (t) => {
+  let n = 0;
+  const f = await fake(t, (body) => isSummary(body) ? { content: `summary number ${++n}` } : {});
+  const agent = f.agent({ nCtx: 12288 });
+  agent.loadConversation(history(90, 400, "add a --json flag"));
+  await agent.send("one");
+  agent.messages.push(...history(25, 200, "more"));
+  await agent.send("two");
+  assert.strictEqual(n, 2);
+  assert.match(f.bodies[2].messages[1].content, /summary number 1/, "the model sees the earlier summary");
+  assert.match(f.bodies[2].messages.at(-1).content, /earlier summary/);
+  const first = agent.messages[1].content;
+  assert.ok(first.startsWith("add a --json flag"));
+  assert.match(first, /summary number 2/);
+  assert.doesNotMatch(first, /summary number 1/);
+});
+
+test("when the model cannot write a summary, a plain one says what was asked and changed", async (t) => {
+  for (const broken of [{ status: 500, error: { message: "out of memory" } }, { content: "" }]) {
+    const f = await fake(t, (body) => isSummary(body) ? broken : {});
+    const agent = f.agent({ nCtx: 12288 });
+    const h = history(90, 400, "add a --json flag");
+    h[1].tool_calls[0].function = { name: "edit_file", arguments: '{"path":"lib/list.js","old_string":"a","new_string":"b"}' };
+    h[5].tool_calls[0].function = { name: "bash", arguments: '{"command":"npm test"}' };
+    agent.loadConversation(h);
+    assert.strictEqual((await agent.send("next one")).ok, true);
+    const first = agent.messages[1].content;
+    assert.match(first, /lib\/list\.js/);
+    assert.match(first, /npm test/);
+    assert.match(first, /The user also asked: question \d+/, "what else the user asked");
+    assert.ok(ctxmod.estimate(first) < 1000, "bounded");
+    assertOrder(agent.messages);
+  }
+});
+
+test("Ctrl+C while the summary is written stops the turn and leaves a sound conversation", async (t) => {
+  let agent;
+  const f = await fake(t, async (body) => {
+    if (!isSummary(body)) return {};
+    agent.abort();
+    await new Promise((r) => setTimeout(r, 50));
+    return {};
+  });
+  agent = f.agent({ nCtx: 12288 });
+  agent.loadConversation(history(90, 400, "add a --json flag"));
+  const r = await agent.send("next one");
+  assert.strictEqual(r.aborted, true);
+  assert.strictEqual(f.bodies.length, 1, "nothing more is asked");
+  assert.ok(agent.messages[1].content.startsWith("add a --json flag"));
+  assert.strictEqual(agent.messages.at(-2).content, "next one");
+  assertOrder(agent.messages);
+});
+
+test("a prompt too big to be read again gets the plain summary without a failed request", async (t) => {
+  const f = await fake(t, strict(8192, 1));
+  const agent = f.agent({ nCtx: 8192 });
+  agent.loadConversation(history(300, 400, "add a --json flag"));   // resumed from a much larger window
+  assert.strictEqual((await agent.send("next one")).ok, true);
+  assert.strictEqual(f.bodies.length, 1);
+  assert.match(agent.messages[1].content, /^add a --json flag\n\n\[/);
+});
