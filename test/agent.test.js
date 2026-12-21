@@ -66,6 +66,29 @@ test("edit_file does not hang when the file became a named pipe while it waited"
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
+test("a file tool call with a missing or empty argument is refused and changes nothing", async () => {
+  const d = tmpdir("args");
+  const f = path.join(d, "a.txt");
+  fs.writeFileSync(f, "abc");
+  const exec = tools.makeExecutor({ cwd: d });
+  // These used to write "aXbXc", "aundefinedc", "a,c", an empty file and a file called "undefined".
+  assert.match(await exec("edit_file", { path: "a.txt", old_string: "", new_string: "X", replace_all: true }), /^ERROR: old_string is empty/);
+  assert.match(await exec("edit_file", { path: "a.txt", old_string: "b" }), /^ERROR: edit_file needs "new_string" as a string/);
+  assert.match(await exec("edit_file", { path: "a.txt", old_string: "b", replace_all: true }), /^ERROR: edit_file needs "new_string"/);
+  assert.match(await exec("write_file", { path: "a.txt" }), /^ERROR: write_file needs "content"/);
+  assert.match(await exec("write_file", { path: "a.txt", content: { a: 1 } }), /^ERROR: write_file needs "content" as a string/);
+  assert.match(await exec("write_file", { content: "x" }), /^ERROR: write_file needs "path"/);
+  assert.match(await exec("bash", {}), /^ERROR: bash needs "command"/);
+  assert.strictEqual(fs.readFileSync(f, "utf8"), "abc");
+  assert.deepStrictEqual(fs.readdirSync(d), ["a.txt"]);
+  // Empty text on purpose still works, and so does listing without a path.
+  assert.match(await exec("edit_file", { path: "a.txt", old_string: "b", new_string: "" }), /^edited /);
+  assert.strictEqual(fs.readFileSync(f, "utf8"), "ac");
+  assert.match(await exec("write_file", { path: "a.txt", content: "" }), /\(0 bytes\)/);
+  assert.strictEqual(await exec("list_dir", {}), "a.txt");
+  fs.rmSync(d, { recursive: true, force: true });
+});
+
 test("edit_file reports a missing target rather than appending", async () => {
   const d = tmpdir("edit2");
   fs.writeFileSync(path.join(d, "a.txt"), "hello\n");
