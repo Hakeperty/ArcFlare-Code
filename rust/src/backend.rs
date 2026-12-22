@@ -146,9 +146,12 @@ pub fn choose(cfg: &Value) -> Option<Build> {
     (at < all.len()).then(|| all.swap_remove(at))
 }
 
-/// Bytes of memory to plan a model with. llama.cpp's own figure does not drop when another program uses the card,
+/// Bytes of memory to plan a model with.
+pub fn free_bytes(cfg: &Value) -> f64 { Some(free_now(cfg)).filter(|&n| n > 0.0).unwrap_or_else(free_memory) }
+
+/// Free bytes on the card, 0 when it is full, or of the computer when there is no card to ask. llama.cpp's own figure does not drop when another program uses the card,
 /// so what the system says is in use counts too.
-pub fn free_bytes(cfg: &Value) -> f64 {
+pub fn free_now(cfg: &Value) -> f64 {
     let build = choose(cfg);
     let mib = |what| build.as_ref().and_then(|b| b.mib(what)).map(|n| n * MIB);
     let (total, free) = (mib("totalMiB"), mib("freeMiB"));
@@ -156,7 +159,7 @@ pub fn free_bytes(cfg: &Value) -> f64 {
         (Some(total), Some(used)) => Some(free.unwrap_or(total).min(total - used).max(0.0)),
         _ => free,
     };
-    planned.filter(|&n| n > 0.0).unwrap_or_else(free_memory)
+    planned.unwrap_or_else(free_memory)
 }
 
 fn ask(program: &str, args: &[&str]) -> Option<String> {

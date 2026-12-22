@@ -120,7 +120,7 @@ impl Arc {
     pub fn model<'a>(&self, cfg: &Value, all: &'a [Model]) -> Option<&'a Model> {
         let mut have: Vec<_> = self.bases.iter().filter_map(|b| Some((b.gb, local(b, all)?))).collect();
         have.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let free = backend::free_bytes(cfg) / 1e9;
+        let free = backend::free_now(cfg) / 1e9;
         have.iter().find(|(gb, _)| free == 0.0 || *gb <= free).or(have.last()).map(|(_, m)| *m)
     }
 

@@ -452,7 +452,7 @@ test("an Arc runs on the same model with the same instructions and settings", { 
     assert.match((await same(["run", "arc-half", "q"])).err, /no Arc named/);
 
     // The user's own.
-    put(".arcflare/arcs/Odd.Modelfile", '\uFEFF# arcflare: name Odd One\r\n#no comment for us\r\nfrom mine-7b\r\nPARAMETER stop "a\\nb"\r\nPARAMETER stop end\r\nparameter num_predict 50\r\n' +
+    put(".arcflare/arcs/Odd.Modelfile", '\uFEFF# arcflare: name Odd One  \r\n# arcflare: base\r\n#no comment for us\r\nfrom mine-7b\r\nPARAMETER stop "a\\nb"\r\nPARAMETER stop end\r\nparameter num_predict 50\r\n' +
       'PARAMETER mirostat 2\r\nPARAMETER temperature 0.9\r\nPARAMETER seed 7\r\nMESSAGE user """x\r\ny"""\r\nTEMPLATE """{{ a }}\r\nFROM b"""\r\nLICENSE MIT\r\nSYSTEM """\r\nYou "are"\r\n  odd.\r\n"""\r\n');
     const odd = await both("odd", "q");
     assert.deepStrictEqual([odd.messages[0].content, odd.stop, odd.max_tokens, odd.seed, odd.temperature], ['You "are"\n  odd.', ["a\nb", "end"], 50, 7, 0.3]);
@@ -467,6 +467,19 @@ test("an Arc runs on the same model with the same instructions and settings", { 
     }
     put(".arcflare/arcs/away.Modelfile", "FROM not-here\n");
     assert.match((await same(["run", "away", "q"])).out, /not on this machine/);
+
+    // The largest that fits, or the smallest here; on a full card the largest, as nothing is known to fit then.
+    const FAKED = put(`llamacpp/vulkan/llama-server${path.extname(RUST)}`, fs.readFileSync(FAKE));
+    fs.chmodSync(FAKED, 0o755);
+    model("Small-1B-Q8_0");
+    const two = (large) => sent([{ id: "arc-two", name: "Arc Two", side: "standard", prompt: "Two.", bases: [["Small-1B", 2], ["Mine-7B", large]].map(([n, gb]) => ({ slug: n, ref: `me/${n}-GGUF`, gb, license: "MIT" })) }]);
+    for (const [free, large, picked] of [[20000, 9, "Mine-7B"], [4000, 9, "Small-1B"], [500, 9, "Small-1B"], [0, 90000, "Mine-7B"]]) {
+      two(large);
+      put(".arcflare/devices", `Available devices:\n  Vulkan0: A card (RADV) (30000 MiB, ${free} MiB free)\n`);
+      fs.rmSync(path.join(af, "backends.json"), { force: true });
+      assert.strictEqual((await both("arc-two", "q")).model, `${picked}-Q8_0.gguf`, `${free} MiB free`);
+    }
+    fs.rmSync(path.join(home, "llamacpp"), { recursive: true });
 
     // An old copy: the Node version asks the site, and goes on with what it has when there is no answer.
     sent([], 7 * 3600000);

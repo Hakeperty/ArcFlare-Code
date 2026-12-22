@@ -50,9 +50,9 @@ pub fn parse(text: &str) -> Option<Modelfile> {
         if let Some(comment) = line.trim().strip_prefix('#') {
             let comment = comment.trim_start();
             if comment.get(..9).is_some_and(|c| c.eq_ignore_ascii_case("arcflare:")) {
-                let (key, val) = word(&comment[9..]);
+                let (key, val) = word(comment[9..].trim_end());
                 if key.eq_ignore_ascii_case("name") && !val.is_empty() { name = Some(val.to_string()); }
-                if key.eq_ignore_ascii_case("base") { bases.push(base(val)?); }
+                if key.eq_ignore_ascii_case("base") && !val.is_empty() { bases.push(base(val)?); }
             }
             i += 1;
             continue;
