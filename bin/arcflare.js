@@ -620,7 +620,6 @@ async function interactive(argv) {
     subtitle: `${ui.fmtBytes(budget)} free on device · ${ui.fmtBytes(model.size)} of weights`,
   });
   if (!ctxPick) return;
-  const { ctx, cacheType } = ctxPick;
 
   // 4. auto mode
   //
@@ -662,7 +661,7 @@ async function interactive(argv) {
   });
 
   // 5. server, keyed preset, restart
-  const { port, servedId, ctx: loadedCtx, failed, error } = await prepareModel(cfg, model, ctx, cacheType);
+  const { port, servedId, ctx, failed, error } = await prepareModel(cfg, model, ctxPick.ctx, ctxPick.cacheType);
   if (failed) die(`could not load ${label}: ${error}`);
 
   // 6. wire the harness up
@@ -679,7 +678,7 @@ async function interactive(argv) {
     await require("../lib/agent/run").start({
       port,
       model: servedId,
-      nCtx: loadedCtx || ctx,
+      nCtx: ctx,
       sampling: (models.loadMeta(model) || {}).sampling || null,
       cwd: process.cwd(),
       approve,
@@ -2303,9 +2302,9 @@ async function main() {
       if (words.length) return askOnce(cfg, m, words.join(" "), { system, sampling });
       const budget = await planningBudget(cfg);
       const { best } = contextChoices(m, budget);
-      const { port, servedId: id, failed, error } = await prepareModel(cfg, m, best.ctx, best.cacheType);
+      const { port, servedId: id, ctx, failed, error } = await prepareModel(cfg, m, best.ctx, best.cacheType);
       if (failed) die(`could not load ${displayName(m)}: ${error}`);
-      console.log(`  ${c.green(ui.sym.ok)} ${got ? `${c.accent(got.arc.name)} ${c.dim("on")} ` : ""}${c.accent(id)} @ ${ui.fmtTokens(best.ctx)} ctx\n`);
+      console.log(`  ${c.green(ui.sym.ok)} ${got ? `${c.accent(got.arc.name)} ${c.dim("on")} ` : ""}${c.accent(id)} @ ${ui.fmtTokens(ctx)} ctx\n`);
       await repl(port, id, {
         rc: argv.includes("--rc"),
         system,
@@ -2341,14 +2340,14 @@ async function main() {
       if (!m) die("no models found");
       const budget = await planningBudget(cfg);
       const { best } = contextChoices(m, budget);
-      const { port, servedId: id, ctx: loadedCtx, failed, error } =
+      const { port, servedId: id, ctx, failed, error } =
         await prepareModel(cfg, m, best.ctx, best.cacheType);
       if (failed) die(`could not load ${displayName(m)}: ${error}`);
-      const r = h.configure({ port, model: { id, label: displayName(m) }, ctx: best.ctx,
+      const r = h.configure({ port, model: { id, label: displayName(m) }, ctx,
         apiKey: "arcflare", bin: det.bin });
       for (const n of r.notes || []) console.log(`  ${c.dim(n)}`);
       const approve = h.auto && wantAuto ? "yolo" : "ask";
-      console.log(`  ${c.green(ui.sym.ok)} ${h.label} → ${c.accent(id)} @ ${ui.fmtTokens(best.ctx)} ctx` +
+      console.log(`  ${c.green(ui.sym.ok)} ${h.label} → ${c.accent(id)} @ ${ui.fmtTokens(ctx)} ctx` +
         (h.auto ? c.dim(`  ${approve === "yolo" ? "auto mode" : "approval: ask"}`) : ""));
       saveConfig({ ...cfg, lastHarness: h.id, lastModel: m.id });
       if (noLaunch) return;
@@ -2356,7 +2355,7 @@ async function main() {
       // otherwise fall through to.
       if (h.id === "agent") {
         await require("../lib/agent/run").start({
-          port, model: id, nCtx: loadedCtx || best.ctx,
+          port, model: id, nCtx: ctx,
           sampling: (models.loadMeta(m) || {}).sampling || null,
           cwd: process.cwd(), approve,
         });

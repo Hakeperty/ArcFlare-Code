@@ -382,6 +382,15 @@ test("run loads a model with the same settings, and gives up the same things unt
   const less = await both({ limit: "70000 512" }); // smaller batch first, then half the context, twice
   assert.deepStrictEqual(less.tries, ["load c=262144 ub=2048", "load c=262144 ub=512", "load c=131072 ub=512"]);
   assert.strictEqual(less.asked.out, "c=65536 ub=512 gpu=99\n");
+  // The line above the chat says how much context the model really got, and `use` tells the harness the same.
+  put(".arcflare/config.json", JSON.stringify({ port, backend: null }));
+  assert.match((await run(process.execPath, [JS, "run", "fit-9b"])).out, /loaded at 64K context.*\n.* @ 64K ctx\n/);
+  const cli = put(`tools/opencode${process.platform === "win32" ? ".cmd" : ""}`, "");
+  fs.chmodSync(cli, 0o755);
+  const used = await run(process.execPath, [JS, "use", "opencode", "fit-9b", "--no-launch"], { PATH: path.dirname(cli) + path.delimiter + env.PATH });
+  assert.match(used.out, / @ 64K ctx/);
+  assert.match(fs.readFileSync(/wrote (.*)/.exec(used.out)[1], "utf8"), /"context": 65536/);
+  await run(process.execPath, [JS, "stop"]);
   const cpu = await both({ free: 500, limit: "1 1" });
   assert.strictEqual(cpu.asked.out, "c=8192 ub=512 gpu=auto\n");
 
