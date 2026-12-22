@@ -3,6 +3,7 @@
 
 mod ask;
 mod backend;
+mod chat;
 mod engine;
 mod gguf;
 mod http;
@@ -25,7 +26,7 @@ fn main() {
         Some("ls" | "list" | "models") => print(&models::list(&models::discover())),
         Some("ps" | "status") if !other => print(&engine::status(engine::port(&cfg))),
         Some("stop") if !other => print(engine::stop_message().as_str()),
-        Some("run") if !other => if !ask::ask(&cfg, &args) { node() },
+        Some("run") if !other => if !ask::run(&cfg, &args) { node() },
         Some("serve") if !other => match serve::serve(&cfg, &args) {
             Some(text) => print(&text),
             None => node(),

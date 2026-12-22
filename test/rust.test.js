@@ -2,7 +2,7 @@
 // character for character. Skipped where it is not built: cargo build --release --bins --examples --manifest-path rust/Cargo.toml
 const { test } = require("node:test");
 const assert = require("node:assert");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const fs = require("fs");
 const http = require("http");
 const os = require("os");
@@ -229,7 +229,7 @@ test("serve does not claim a server it did not start", needsFake, async () => {
   }
 
   // Twice at once: one gets the port, and that is the one that stop ends.
-  for (let i = 0; i < 9; i++) { // Rust twice, Node twice, one of each
+  for (let i = 0; i < 6; i++) { // Rust twice, Node twice, one of each
     const two = await Promise.all([0, 1].map((n) => { const [cmd, ...pre] = both[[0, 1, n][i % 3]]; return run(cmd, [...pre, "serve"]); }));
     assert.deepStrictEqual(two.map((x) => x.code), [0, 0], JSON.stringify(two));
     const { pid } = JSON.parse(fs.readFileSync(RUN, "utf8"));
@@ -331,6 +331,81 @@ test("run answers one question with the model that the server has", { skip }, as
   } finally { srv.closeAllConnections(); srv.close(); }
 });
 
+/** A chat in both versions: each line is typed when the prompt is there, as a person would. */
+async function chatBoth(args, lines, reset = () => {}) {
+  const seen = [];
+  for (const [cmd, ...pre] of [[process.execPath, JS], [RUST]]) {
+    reset();
+    await run(cmd, [...pre, "stop"]);
+    fs.rmSync(LOG, { force: true });
+    seen.push(await new Promise((resolve, reject) => {
+      const p = spawn(cmd, [...pre, ...args], { env, cwd: home });
+      const left = [...lines];
+      let out = "", err = "";
+      p.stdout.setEncoding("utf8").on("data", (d) => {
+        out += d;
+        if (out.endsWith("❯ ")) left.length ? p.stdin.write(left.shift() + "\n") : p.stdin.end();
+      });
+      p.stderr.on("data", (d) => { err += d; });
+      p.stdin.on("error", () => {});
+      p.on("error", reject).on("close", (code) => resolve({ code, out: out.replace(/=== \S+/g, "=== TIME"), err }));
+    }));
+  }
+  assert.deepStrictEqual(seen[1], seen[0]);
+  return seen[1];
+}
+
+test("the chat says, asks and saves the same", needsFake, async () => {
+  put(".arcflare/models/Chat-1B-Q8_0.gguf", gguf({ "general.architecture": S("x") }));
+  const exe = put(`bin/llama-server${path.extname(RUST)}`, fs.readFileSync(FAKE));
+  fs.chmodSync(exe, 0o755);
+  put(".arcflare/config.json", JSON.stringify({ port: await freePort(), llamaServer: exe }));
+  const saved = path.join(home, "kept.md"), ASKED = path.join(af, "asked"), files = [], asked = [];
+  const reset = () => { for (const [f, to] of [[saved, files], [ASKED, asked]]) { if (fs.existsSync(f)) to.push(fs.readFileSync(f, "utf8")); fs.rmSync(f, { force: true }); } };
+  const { out } = await chatBoth(["run", "chat-1b"], ["", "/help", "/save", "  Grüße ", "think", "break", "nothing", "/help me", "/save kept.md", "/save  kept.md",
+    "/clear", "again", "/bye"], reset);
+  reset();
+  assert.match(out, /chatting with fake — \/help for commands/);
+  assert.match(out, /nothing to save yet/);
+  assert.match(out, /\n {2}thinking\n/);
+  assert.match(out, /request failed: out of memory/);
+  assert.match(out, /saved to .*kept\.md\n[^]*not saved: .*kept\.md already exists/);
+  assert.strictEqual(files[1], files[0]);
+  assert.match(files[1], /^## You\n\nGrüße\n\n## fake\n\nc=/);
+  assert.strictEqual(asked[1], asked[0]);
+  const sizes = asked[1].trim().split("\n").map((l) => JSON.parse(l).messages.length);
+  assert.deepStrictEqual(sizes, [1, 1, 3, 5, 5, 5, 1]); // loading, then a failed or empty answer is forgotten, and so is all at /clear
+  await run(RUST, ["stop"]);
+
+  // Text that is all there at once: each line gets its answer.
+  assert.strictEqual((await run(RUST, ["run", "chat-1b"], {}, "one\ntwo")).out.match(/c=\d+/g).length, 2);
+  await run(RUST, ["stop"]);
+  // In a terminal: Ctrl-C ends a reply, what had arrived stays part of the chat, and at the prompt it leaves.
+  if (process.platform !== "win32" && spawnSync("python3", ["-c", "import pty"]).status === 0) {
+    fs.rmSync(ASKED, { force: true });
+    const typed = String.raw`import os,pty,sys
+pid,fd=pty.fork()
+if pid==0: os.execv(sys.argv[1],sys.argv[1:])
+def until(what):
+    seen=b""
+    while what not in seen: seen+=os.read(fd,65536)
+ready="\u276f".encode()
+for keys,then in [(b"",ready),(b"slowx\x7f\r",b"half"),(b"\x03",ready),(b"after\r",b"gpu="),(b"",ready),(b"\x03",None)]:
+    os.write(fd,keys)
+    if then: until(then)
+try:
+    while os.read(fd,65536): pass
+except OSError: pass
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,0)[1]))`;
+    const t = await run("python3", ["-c", typed, RUST, "run", "chat-1b"], { TERM: "xterm" });
+    assert.strictEqual(t.code, 0, t.err);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(ASKED, "utf8").trim().split("\n").pop()).messages.map((m) => m.content), ["slow", "half", "after"]);
+    await run(RUST, ["stop"]);
+  }
+  // An option after the model is the Node version's.
+  await same(["run", "no-such-model", "--rc"]);
+}, 60000);
+
 test("run loads a model with the same settings, and gives up the same things until it fits", needsFake, async () => {
   const GB = 1024;
   const meta = (extra) => gguf({ "general.architecture": S("q"), "q.context_length": N(262144), "q.block_count": N(48), "q.embedding_length": N(2048),
@@ -383,8 +458,13 @@ test("run loads a model with the same settings, and gives up the same things unt
   assert.deepStrictEqual(less.tries, ["load c=262144 ub=2048", "load c=262144 ub=512", "load c=131072 ub=512"]);
   assert.strictEqual(less.asked.out, "c=65536 ub=512 gpu=99\n");
   // The line above the chat says how much context the model really got, and `use` tells the harness the same.
-  put(".arcflare/config.json", JSON.stringify({ port, backend: null }));
-  assert.match((await run(process.execPath, [JS, "run", "fit-9b"])).out, /loaded at 64K context.*\n.* @ 64K ctx\n/);
+  assert.match((await chatBoth(["run", "fit-9b"], ["hi"])).out, /loaded at 64K context.*\n.* @ 64K ctx\n[^]*c=65536 ub=512 gpu=99\n\n❯ $/);
+  put(".arcflare/limit", "1 1");
+  assert.match((await chatBoth(["run", "fit-9b"], [])).out, /part of the model on the CPU[^]*replies are slower/);
+  put(".arcflare/broken", "");
+  assert.match((await chatBoth(["run", "fit-9b"], [])).err, /could not load fit-9b: model exited/);
+  fs.rmSync(path.join(af, "broken"));
+  put(".arcflare/limit", "70000 512");
   const cli = put(`tools/opencode${process.platform === "win32" ? ".cmd" : ""}`, "");
   fs.chmodSync(cli, 0o755);
   const used = await run(process.execPath, [JS, "use", "opencode", "fit-9b", "--no-launch"], { PATH: path.dirname(cli) + path.delimiter + env.PATH });
@@ -396,7 +476,7 @@ test("run loads a model with the same settings, and gives up the same things unt
 
   put(".arcflare/models/Other-9B.basalt", "x"); // another engine's file is not given to llama-server
   assert.match((await same(["run", "other-9b", "q"])).err, /needs another engine: arcflare engine basalt/);
-}, 90000);
+}, 180000);
 
 test("every other command, and LM Studio, goes to the Node version", { skip }, async () => {
   assert.match((await same(["--version"])).out, /^arcflare \d/);

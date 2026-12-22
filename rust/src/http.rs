@@ -2,7 +2,12 @@
 
 use std::io::{BufRead, BufReader, Error, ErrorKind, Read, Result, Write};
 use std::net::{Ipv4Addr, TcpStream};
+use std::sync::Mutex;
 use std::time::Duration;
+
+/// The chat's reply on its way in, for Ctrl-C to end. None: Ctrl-C is not about a reply.
+pub static ANSWER: Mutex<Answer> = Mutex::new(Answer::None);
+pub enum Answer { None, Awaited, Open(TcpStream), Stopped }
 
 /// A reply whose body is read as it arrives. A body that stops too early is an error, never a short answer.
 pub struct Reply { pub status: u16, from: BufReader<TcpStream>, left: Left }
@@ -15,6 +20,14 @@ pub fn send(port: u16, method: &str, path: &str, body: &str, quiet: Option<Durat
     let mut s = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(4))?;
     s.set_read_timeout(quiet)?;
     s.set_write_timeout(quiet)?;
+    {
+        let mut answer = ANSWER.lock().unwrap();
+        match *answer {
+            Answer::Awaited => *answer = Answer::Open(s.try_clone()?),
+            Answer::Stopped => return Err(ErrorKind::Interrupted.into()),
+            _ => {}
+        }
+    }
     let kind = if body.is_empty() { String::new() } else { format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body.len()) };
     // In one piece: write! on a socket sends every part by itself, and a server may answer and close after the first.
     s.write_all(format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n{kind}\r\n{body}").as_bytes())?;

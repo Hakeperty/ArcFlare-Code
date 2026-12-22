@@ -74,10 +74,13 @@ fn warm_up(port: u16, id: &str) -> Result<(), String> {
     Err(reason.map_or(why.clone(), |(_, r)| format!("{why} ({r})")))
 }
 
-/// Loads the model with as much context as fits, and gives back the port and the name it is served under.
+/// How loading goes. A failure is not among them: that is what load gives back.
+pub enum Step { Loading(u64), Loaded(u64, bool), SmallerBatch, LessContext(u64), OnCpu }
+
+/// Loads the model with as much context as fits, and gives back the name it is served under and its context.
 /// Free memory is an estimate, so this tries: first a smaller batch, then half the context, then part of the
 /// model on the processor.
-pub fn load(cfg: &Value, exe: &Path, m: &Model) -> Result<String, Down> {
+pub fn load(cfg: &Value, exe: &Path, m: &Model, on: &mut dyn FnMut(Step)) -> Result<(String, u64), Down> {
     let port = engine::port(cfg);
     // What ArcFlare's own server holds is about to be free.
     if engine::healthy(port) { engine::stop_and_wait(); std::thread::sleep(Duration::from_millis(1200)); }
@@ -90,12 +93,13 @@ pub fn load(cfg: &Value, exe: &Path, m: &Model) -> Result<String, Down> {
             .map_err(|e| Down { why: format!("could not write models.ini: {e}"), log: String::new() })?;
         serve::bring_up(cfg, exe, port, true, &mut |_| {})?;
         let id = engine::served_id(port, &m.file).unwrap_or_else(|| m.id.clone());
-        let Err(why) = warm_up(port, &id) else { return Ok(id) };
+        on(Step::Loading(ctx));
+        let Err(why) = warm_up(port, &id) else { on(Step::Loaded(ctx, gpu_layers != "99")); return Ok((id, ctx)) };
         let low = why.to_lowercase();
         let full = ["out of device memory", "outofdevice", "failed to load", "alloc"].iter().any(|w| low.contains(w));
         if !full || (ctx <= SMALLEST_CONTEXT && gpu_layers != "99") { return Err(Down { why, log: serve::log_tail(12) }); }
-        if batch > SMALL_BATCH { batch = SMALL_BATCH; }
-        else if ctx <= SMALLEST_CONTEXT { gpu_layers = "auto"; } // llama.cpp then keeps on the card what fits
-        else { ctx = (ctx / 2 / 1024 * 1024).max(SMALLEST_CONTEXT); }
+        if batch > SMALL_BATCH { batch = SMALL_BATCH; on(Step::SmallerBatch); }
+        else if ctx <= SMALLEST_CONTEXT { gpu_layers = "auto"; on(Step::OnCpu); } // llama.cpp then keeps on the card what fits
+        else { ctx = (ctx / 2 / 1024 * 1024).max(SMALLEST_CONTEXT); on(Step::LessContext(ctx)); }
     }
 }

@@ -6,6 +6,8 @@ license = "MIT"
 publish = false
 
 [dependencies]
+ctrlc = "3.5.4"
+rustyline = { version = "19.0.0", default-features = false }
 serde_json = { version = "1", features = ["preserve_order"] }
 terminal_size = "0.4"
 

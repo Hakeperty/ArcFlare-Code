@@ -2,6 +2,8 @@
 //! how it behaves:
 //!   fail      it gives up at once, as llama-server does with a bad setting
 //!   devices   what --list-devices prints
+//!   broken    no model loads, for a reason that less memory does not solve
+//!   asked     every question that it got, one on a line
 //!   limit     "<context> <batch>": a model with more than this does not load, unless n-gpu-layers is auto
 
 use std::io::{Read, Write};
@@ -35,14 +37,30 @@ fn main() {
             let model = serde_json::json!({ "id": "fake", "status": { "args": ["--model", set("model")] } });
             body = serde_json::json!({ "data": [model] }).to_string();
         } else if request.starts_with("POST") {
+            let asked = request.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+            let _ = std::fs::OpenOptions::new().create(true).append(true).open(Path::new(&home).join("asked")).and_then(|mut f| writeln!(f, "{asked}"));
+            let asked: serde_json::Value = serde_json::from_str(asked).unwrap_or_default();
+            let question = asked["messages"].as_array().and_then(|m| m.last()).and_then(|m| m["content"].as_str()).unwrap_or_default();
             let limit: Vec<u64> = read("limit").unwrap_or_default().split_whitespace().filter_map(|n| n.parse().ok()).collect();
             let over = |i: usize, key: &str| limit.get(i).is_some_and(|max| set(key).parse::<u64>().unwrap_or(0) > *max);
             if (over(0, "c") || over(1, "ub")) && set("n-gpu-layers") != "auto" {
                 eprintln!("load c={} ub={}\nggml: Failed to allocate buffer of size 1\nend", set("c"), set("ub"));
                 (status, body) = ("500 Error", r#"{"error":{"message":"model exited"}}"#.into());
+            } else if read("broken").is_ok() {
+                (status, body) = ("500 Error", r#"{"error":{"message":"model exited"}}"#.into());
+            } else if question == "nothing" {
+                body = "data: [DONE]\n\n".into();
+            } else if question == "break" {
+                body = "data: {\"error\":{\"message\":\"out of memory\"}}\n\n".into();
+            } else if question == "slow" {
+                // Half an answer, and then nothing until the one who asked goes away.
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\n");
+                let _ = s.read(&mut part);
+                continue;
             } else {
+                let thinks = if question == "think" { "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hm\"}}]}\n\n" } else { "" };
                 let delta = serde_json::json!({ "choices": [{ "delta": { "content": format!("c={} ub={} gpu={}", set("c"), set("ub"), set("n-gpu-layers")) } }] });
-                body = format!("data: {delta}\n\ndata: [DONE]\n\n");
+                body = format!("{thinks}data: {delta}\n\ndata: [DONE]\n\n");
             }
         }
         let _ = s.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());

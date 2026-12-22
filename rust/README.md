@@ -9,7 +9,8 @@ released yet: the installers still give you the Node version. Answers do not get
 | 2 | `serve` | done |
 | 3a | `run <model> "question"`, when the server has the model | done |
 | 3b | the same, loading the model first | done |
-| 3c | the chat, and ArcFlare's own models (Arcs) | next |
+| 3c | `run <model>`: the chat | done |
+| 3d | ArcFlare's own models (Arcs) | next |
 | 4 | `pull` | |
 | 5 | a first download to try, and the rest one by one | |
 
@@ -23,6 +24,9 @@ Known differences:
 - `ls` follows links inside Ollama's `manifests` folder; the Node version skips them.
 - `serve` refuses a `port` in config.json that is not a port, and on Windows it does not look for llama-server in the
   current folder.
+- The chat does not do `/rc`, `/update` and `/report` itself: it says which command does. It does not mention a new ArcFlare
+  version when it starts. With `--rc` or another option after the model it is the Node version's chat.
+- Lines that are piped into the chat all at once each get an answer; the Node version only answers the first.
 
 ## Build and test
 
@@ -42,5 +46,8 @@ Read from the crates' own metadata on 2026-12-22. Before a download is published
 - `serde_json` (MIT or Apache-2.0) reads and writes JSON.
 - `terminal_size` (MIT or Apache-2.0) gives the width of the window. `rustix` (MIT or Apache-2.0), which it uses anyway, starts the server apart from the terminal
   and stops it.
-- What those two use is under MIT or Apache-2.0 (or a choice that includes one of them), except `foldhash`, which is Zlib.
+- `rustyline` (MIT) is the line that you type in: arrow keys, and earlier lines with arrow up. `ctrlc` (MIT or Apache-2.0) lets
+  Ctrl-C end a reply and not the chat.
+- What those use is under MIT or Apache-2.0 (or a choice that includes one of them), except `foldhash`, which is Zlib, and on
+  Windows `clipboard-win` and `error-code`, which are BSL-1.0 (the Boost licence).
   `unicode-ident` (MIT or Apache-2.0, and Unicode-3.0) is only used while building.

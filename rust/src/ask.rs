@@ -1,15 +1,15 @@
-//! `arcflare run <model> "question"`: one answer, then the program ends. As askOnce in bin/arcflare.js.
+//! `arcflare run`, and with a question: one answer, then the program ends. As askOnce in bin/arcflare.js.
 
-use crate::{engine, fail, home, http, load, models, serve, ui};
+use crate::{chat, engine, fail, home, http, load, models, serve, ui};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::time::Duration;
 
-/// False when it is still the Node version's to do: the chat, ArcFlare's own models (Arcs), LM Studio's copy of
-/// llama.cpp, and a name that no model here has.
-pub fn ask(cfg: &Value, args: &[String]) -> bool {
+/// False when it is still the Node version's to do: ArcFlare's own models (Arcs), LM Studio's copy of llama.cpp,
+/// a chat before llama.cpp is installed (it offers to), and a name that no model here has.
+pub fn run(cfg: &Value, args: &[String]) -> bool {
     let [_, want, words @ ..] = args else { return false };
-    if want.starts_with('-') || words.first().is_none_or(|w| w.starts_with('-')) { return false; }
+    if want.starts_with('-') || words.first().is_some_and(|w| w.starts_with('-')) { return false; }
     // An option anywhere, an Arc by name or as the standing choice, or one of the user's own.
     if args.iter().any(|a| ["--arc", "--no-arc", "--rc"].contains(&a.as_str())) || cfg["arc"].as_str().is_some_and(|a| !a.is_empty())
         || want.to_lowercase().starts_with("arc") || own_arc(want) { return false; }
@@ -19,6 +19,11 @@ pub fn ask(cfg: &Value, args: &[String]) -> bool {
     // Node says which engine a Strata or Basalt file needs.
     if model.file.extension().is_some_and(|e| e.eq_ignore_ascii_case("basalt") || e.eq_ignore_ascii_case("strata")) { return false; }
     let Ok(server) = serve::find_server(cfg) else { return false };
+    if words.is_empty() {
+        let Some(exe) = server else { return false };
+        chat::chat(cfg, &exe, model);
+        return true;
+    }
 
     let mut question = words.join(" ");
     let piped = piped();
@@ -28,15 +33,16 @@ pub fn ask(cfg: &Value, args: &[String]) -> bool {
     let id = served.unwrap_or_else(|| {
         note(&format!("loading {}", model.display_name()));
         let Some(exe) = server else { fail("llama.cpp isn't installed: run arcflare engine install") };
-        load::load(cfg, &exe, model).unwrap_or_else(|down| {
+        load::load(cfg, &exe, model, &mut |_| {}).unwrap_or_else(|down| {
             if !down.log.is_empty() { eprintln!("{}", down.log); }
             fail(&format!("could not load {}: {}", model.display_name(), down.why))
-        })
+        }).0
     });
     let body = json!({ "model": id, "messages": [{ "role": "user", "content": question }], "stream": true }).to_string();
-    match stream(port, &body) {
-        Ok(true) => say("\n"),
-        Ok(false) => fail("the model gave no answer"),
+    let mut answer = String::new();
+    match stream(port, &body, &mut answer, || note("thinking")) {
+        Ok(()) if !answer.trim().is_empty() => say("\n"),
+        Ok(()) => fail("the model gave no answer"),
         Err(e) => fail(&format!("request failed: {e}")),
     }
     true
@@ -68,8 +74,8 @@ fn piped() -> String {
     String::from_utf8_lossy(&text).into_owned()
 }
 
-/// Prints the answer as it arrives. True when there was one.
-fn stream(port: u16, body: &str) -> Result<bool, String> {
+/// Prints the answer as it arrives, and adds it to `answer`. `on_think` runs once, when the model starts by thinking.
+pub fn stream(port: u16, body: &str, answer: &mut String, on_think: impl FnOnce()) -> Result<(), String> {
     let mut reply = http::send(port, "POST", "/v1/chat/completions", body, None).map_err(|e| e.to_string())?;
     let said = |j: &Value| match &j["error"] {
         Value::Null => None,
@@ -83,27 +89,26 @@ fn stream(port: u16, body: &str) -> Result<bool, String> {
         let why = serde_json::from_str(&text).ok().and_then(|j| said(&j)).unwrap_or_else(|| text.trim().chars().take(300).collect());
         return Err(format!("HTTP {}{}{why}", reply.status, if why.is_empty() { "" } else { ": " }));
     }
-    let (mut answered, mut thinking) = (false, false);
+    let mut on_think = Some(on_think);
     for line in BufReader::new(reply).split(b'\n') {
         let line = line.map_err(|e| e.to_string())?;
         let Some(data) = line.strip_prefix(b"data:") else { continue };
         let Ok(j) = serde_json::from_slice::<Value>(data) else { continue }; // [DONE]
         if let Some(why) = said(&j) { return Err(why); }
         let delta = &j["choices"][0]["delta"];
-        if !thinking && delta["reasoning_content"].as_str().is_some_and(|t| !t.is_empty()) {
-            thinking = true;
-            note("thinking");
+        if delta["reasoning_content"].as_str().is_some_and(|t| !t.is_empty()) {
+            if let Some(tell) = on_think.take() { tell(); }
         }
         if let Some(text) = delta["content"].as_str() {
             say(text);
-            answered |= !text.trim().is_empty();
+            answer.push_str(text);
         }
     }
-    Ok(answered)
+    Ok(())
 }
 
 /// Shown at once, not when a line is full. When nobody reads on (`| head -1`), stop asking.
-fn say(text: &str) {
+pub fn say(text: &str) {
     let mut out = std::io::stdout();
     if out.write_all(text.as_bytes()).and_then(|()| out.flush()).is_err() { std::process::exit(0) }
 }

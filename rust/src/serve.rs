@@ -186,7 +186,7 @@ fn detach(cmd: &mut Command) {
 }
 
 /// Milliseconds since 1970 -> "2026-12-22T00:45:12.173Z"
-fn iso(ms: u64) -> String {
+pub fn iso(ms: u64) -> String {
     let (day, s) = (ms / 86_400_000, ms / 1000 % 86_400);
     // Howard Hinnant's days-to-date method: years start in March, so that the leap day comes last.
     let z = day + 719_468;
