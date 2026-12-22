@@ -1,9 +1,9 @@
-# Tests on every push and pull request (including the ones autofix opens).
+# Tests on every push to main or a working branch, and on pull requests (including the ones autofix opens).
 name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, "claude/**"]
   pull_request:
 
 jobs:
