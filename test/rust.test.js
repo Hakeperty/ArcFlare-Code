@@ -192,6 +192,31 @@ test("serve starts the server, leaves it running, and stop ends it", needsFake, 
   assert.match(seen[1].stopped.out, /stopped/);
 });
 
+test("serve does not claim a server it did not start", needsFake, async () => {
+  const port = await freePort();
+  const exe = path.join(home, "bin", path.basename(RUST).replace("arcflare", "llama-server"));
+  put(".arcflare/config.json", JSON.stringify({ port: String(port), llamaServer: exe })); // written by hand, as text
+  fs.rmSync(RUN, { force: true });
+  const theirs = spawn(exe, ["--port", String(port)], { stdio: "ignore", env });
+  try {
+    while (!/llama-server on/.test((await run(RUST, ["ps"])).out)) await new Promise((r) => setTimeout(r, 50));
+    assert.match((await run(RUST, ["serve", "--restart"])).out, /ready/);
+    assert.ok(!fs.existsSync(RUN), "it recorded a server that is not running");
+    await same(["ps"]);
+  } finally { theirs.kill(); }
+  await gone(theirs.pid);
+
+  // Twice at once: one gets the port, and that is the one that stop ends.
+  const two = await Promise.all([run(RUST, ["serve"]), run(RUST, ["serve"])]);
+  assert.deepStrictEqual(two.map((x) => x.code), [0, 0], JSON.stringify(two));
+  assert.match((await run(RUST, ["stop"])).out, /stopped/);
+  assert.match((await run(RUST, ["ps"])).out, /not running/);
+
+  put(".arcflare/config.json", JSON.stringify({ port: 70000, llamaServer: exe }));
+  assert.match((await run(RUST, ["serve"])).err, /not a port: 70000/);
+  put(".arcflare/config.json", JSON.stringify({ port, llamaServer: exe }));
+});
+
 test("serve says why it cannot start", needsFake, async () => {
   put(".arcflare/fail", "");
   const forgetLog = () => fs.rmSync(LOG, { force: true });

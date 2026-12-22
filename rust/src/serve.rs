@@ -28,8 +28,15 @@ pub fn serve(cfg: &Value, args: &[String]) -> Option<String> {
 
     if engine::healthy(port) {
         if !args.iter().any(|a| a == "--restart") { return Some(ready); }
-        engine::stop();
-        std::thread::sleep(Duration::from_millis(800));
+        if engine::stop() {
+            // Until the old server is gone it would answer for the new one.
+            for _ in 0..50 { if !engine::healthy(port) { break; } std::thread::sleep(Duration::from_millis(200)); }
+        }
+        // A server that ArcFlare did not start is not ArcFlare's to stop: it stays, as in the Node version.
+        if engine::healthy(port) {
+            let line = |s: &str| format!("  {s}\n");
+            return Some(line("starting llama-server… 0s") + &line(&up(port)) + &ready);
+        }
     } else if let Some(who) = engine::port_holder(port) {
         fail(&format!("port {port} is already in use by {who}, so llama-server cannot start on it. Either\n      {}, or\n      \
             keep both: set \"port\": {} in {}",
@@ -38,11 +45,17 @@ pub fn serve(cfg: &Value, args: &[String]) -> Option<String> {
     }
 
     let log = home().join("server.log");
-    let mut child = start(cfg, &exe, port, &log).unwrap_or_else(|e| fail(&format!("could not start {}: {e}", exe.display())));
+    let (mut child, run) = start(cfg, &exe, port, &log).unwrap_or_else(|e| fail(&format!("could not start {}: {e}", exe.display())));
     let spin = ui::Spinner::new("starting llama-server… 0s");
     let t0 = Instant::now();
-    while !engine::healthy(port) {
-        if !matches!(child.try_wait(), Ok(None)) || t0.elapsed() > Duration::from_secs(600) {
+    loop {
+        let alive = matches!(child.try_wait(), Ok(None));
+        if engine::healthy(port) {
+            // Two that start at once both write server.json: the one that got the port has the last word.
+            if alive { let _ = record(&run); }
+            break;
+        }
+        if !alive || t0.elapsed() > Duration::from_secs(600) {
             spin.stop(&ui::red("✗ llama-server did not come up"));
             let text = fs::read(&log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
             let lines: Vec<&str> = text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
@@ -53,8 +66,16 @@ pub fn serve(cfg: &Value, args: &[String]) -> Option<String> {
         spin.update(format!("starting llama-server… {}s", t0.elapsed().as_secs_f64().round()));
         std::thread::sleep(Duration::from_millis(500));
     }
-    spin.stop(&format!("{} llama-server ready on {}", ui::green(ui::sym().ok), ui::accent(&format!("127.0.0.1:{port}"))));
+    spin.stop(&up(port));
     Some(ready)
+}
+
+fn up(port: u16) -> String {
+    format!("{} llama-server ready on {}", ui::green(ui::sym().ok), ui::accent(&format!("127.0.0.1:{port}")))
+}
+
+fn record(run: &Value) -> std::io::Result<()> {
+    fs::write(home().join("server.json"), serde_json::to_string_pretty(run)?)
 }
 
 /// llama-server: the one that was set, the one on PATH, or one in a usual place.
@@ -81,7 +102,7 @@ fn executable(p: &Path) -> bool {
 }
 
 /// Starts it apart from this terminal, writing to server.log, and records it in server.json.
-fn start(cfg: &Value, exe: &Path, port: u16, log: &Path) -> std::io::Result<Child> {
+fn start(cfg: &Value, exe: &Path, port: u16, log: &Path) -> std::io::Result<(Child, Value)> {
     // llama-server's own defaults keep 8 GB of prompts and four models in memory.
     let (cache_mib, models_max, sleep_seconds) = match cfg["memoryProfile"].as_str() {
         Some("lean") => (512, 1, 300),
@@ -109,8 +130,8 @@ fn start(cfg: &Value, exe: &Path, port: u16, log: &Path) -> std::io::Result<Chil
     detach(&mut cmd);
     let child = cmd.spawn().inspect_err(|e| { let _ = writeln!(out, "could not start {}: {e}", exe.display()); })?;
     let run = json!({ "pid": child.id(), "port": port, "exe": exe.to_string_lossy(), "args": args, "log": log.to_string_lossy(), "started": now });
-    fs::write(home().join("server.json"), serde_json::to_string_pretty(&run)?)?;
-    Ok(child)
+    record(&run)?;
+    Ok((child, run))
 }
 
 /// Its own session, so that closing the terminal or Ctrl-C does not end the server.

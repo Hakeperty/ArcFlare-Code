@@ -19,6 +19,8 @@ Known differences:
 
 - `ls`, `ps`, `stop` and `serve` do not look for an ArcFlare update in the background.
 - `ls` follows links inside Ollama's `manifests` folder; the Node version skips them.
+- `serve` refuses a `port` in config.json that is not a port, and on Windows it does not look for llama-server in the
+  current folder.
 
 ## Build and test
 
@@ -28,7 +30,7 @@ cargo test --locked --manifest-path rust/Cargo.toml
 node --test test/rust.test.js
 ```
 
-The last one runs both versions on the same files and the same server, and fails if one character of output differs. A
+The last one runs both versions on the same files and the same server, and fails if one character of output differs, apart from times and process numbers. A
 command counts as moved only when it is covered there.
 
 ## Libraries

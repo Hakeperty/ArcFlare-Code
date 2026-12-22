@@ -1,6 +1,6 @@
 //! The llama-server ArcFlare runs: is it up, what has it loaded, stop it. As in lib/engine.js.
 
-use crate::{home, read_json, ui};
+use crate::{fail, home, read_json, ui};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
@@ -9,7 +9,12 @@ use std::time::Duration;
 
 /// The configured port, or Ollama's, which existing tools already know.
 pub fn port(cfg: &Value) -> u16 {
-    cfg["port"].as_u64().and_then(|p| u16::try_from(p).ok()).filter(|&p| p > 0).unwrap_or(11434)
+    let set = &cfg["port"];
+    if set.is_null() || set == 0 || set == "" || set == false { return 11434; }
+    let n = set.as_u64().or_else(|| set.as_str()?.trim().parse().ok());
+    n.and_then(|p| u16::try_from(p).ok()).filter(|&p| p > 0).unwrap_or_else(|| {
+        fail(&format!("not a port: {set}. Change \"port\" in {}", home().join("config.json").display()))
+    })
 }
 
 /// The whole reply of the local server, with its head.
