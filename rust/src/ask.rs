@@ -1,12 +1,12 @@
 //! `arcflare run <model> "question"`: one answer, then the program ends. As askOnce in bin/arcflare.js.
 
-use crate::{engine, fail, home, http, models, ui};
+use crate::{engine, fail, home, http, load, models, serve, ui};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::time::Duration;
 
-/// Answers with a model that the running server has. False when it is still the Node version's to do: the chat,
-/// ArcFlare's own models (Arcs), and loading a model.
+/// False when it is still the Node version's to do: the chat, ArcFlare's own models (Arcs), LM Studio's copy of
+/// llama.cpp, and a name that no model here has.
 pub fn ask(cfg: &Value, args: &[String]) -> bool {
     let [_, want, words @ ..] = args else { return false };
     if want.starts_with('-') || words.first().is_none_or(|w| w.starts_with('-')) { return false; }
@@ -14,13 +14,23 @@ pub fn ask(cfg: &Value, args: &[String]) -> bool {
     if args.iter().any(|a| ["--arc", "--no-arc", "--rc"].contains(&a.as_str())) || cfg["arc"].as_str().is_some_and(|a| !a.is_empty())
         || want.to_lowercase().starts_with("arc") || own_arc(want) { return false; }
     let port = engine::port(cfg);
-    if !engine::healthy(port) { return false; }
     let all = models::discover();
-    let Some(id) = models::find(&all, want).and_then(|file| engine::served_id(port, file)) else { return false };
+    let Some(model) = models::find(&all, want) else { return false };
+    let Ok(server) = serve::find_server(cfg) else { return false };
 
     let mut question = words.join(" ");
     let piped = piped();
     if !piped.trim().is_empty() { question = format!("{question}\n\n{}", piped.trim()); }
+    // A model the running server already has is used as it is: a script asking ten questions loads it once.
+    let served = if engine::healthy(port) { engine::served_id(port, &model.file) } else { None };
+    let id = served.unwrap_or_else(|| {
+        note(&format!("loading {}", model.display_name()));
+        let Some(exe) = server else { fail("llama.cpp isn't installed: run arcflare engine install") };
+        load::load(cfg, &exe, model).unwrap_or_else(|down| {
+            if !down.log.is_empty() { eprintln!("{}", down.log); }
+            fail(&format!("could not load {}: {}", model.display_name(), down.why))
+        })
+    });
     let body = json!({ "model": id, "messages": [{ "role": "user", "content": question }], "stream": true }).to_string();
     match stream(port, &body) {
         Ok(true) => say("\n"),
@@ -34,6 +44,11 @@ pub fn ask(cfg: &Value, args: &[String]) -> bool {
 fn own_arc(want: &str) -> bool {
     let file = format!("{}.modelfile", want.trim().to_lowercase());
     std::fs::read_dir(home().join("arcs")).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().to_lowercase() == file)
+}
+
+/// For the person at the terminal; never part of the answer.
+fn note(text: &str) {
+    if std::io::stderr().is_terminal() { eprintln!("  {}", ui::dim(text)); }
 }
 
 fn piped() -> String {
@@ -75,7 +90,7 @@ fn stream(port: u16, body: &str) -> Result<bool, String> {
         let delta = &j["choices"][0]["delta"];
         if !thinking && delta["reasoning_content"].as_str().is_some_and(|t| !t.is_empty()) {
             thinking = true;
-            if std::io::stderr().is_terminal() { eprintln!("  {}", ui::dim("thinking")); }
+            note("thinking");
         }
         if let Some(text) = delta["content"].as_str() {
             say(text);

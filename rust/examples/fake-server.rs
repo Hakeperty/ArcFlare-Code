@@ -1,22 +1,57 @@
-//! Stands in for llama-server in test/rust.test.js, which copies it under that name.
-//! With ARCFLARE_HOME/fail present it gives up at once, as llama-server does with a bad setting.
+//! Stands in for llama-server in test/rust.test.js, which copies it under that name. Files in ARCFLARE_HOME say
+//! how it behaves:
+//!   fail      it gives up at once, as llama-server does with a bad setting
+//!   devices   what --list-devices prints
+//!   limit     "<context> <batch>": a model with more than this does not load, unless n-gpu-layers is auto
 
 use std::io::{Read, Write};
+use std::path::Path;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let cache = std::env::var("LLAMA_CACHE").unwrap_or_default();
-    eprintln!("fake server, models in {cache}");
-    if std::path::Path::new(&std::env::var("ARCFLARE_HOME").unwrap_or_default()).join("fail").exists() {
+    let home = std::env::var("ARCFLARE_HOME").unwrap_or_default();
+    let read = |name: &str| std::fs::read_to_string(Path::new(&home).join(name));
+    if args.iter().any(|a| a == "--list-devices") { print!("{}", read("devices").unwrap_or_default()); return; }
+    eprintln!("fake server, models in {}", std::env::var("LLAMA_CACHE").unwrap_or_default());
+    if read("fail").is_ok() {
         eprintln!("error: this is why");
         std::process::exit(1);
     }
-    let port: u16 = args.iter().skip_while(|a| *a != "--port").nth(1).and_then(|p| p.parse().ok()).expect("--port");
+    let after = |name: &str| args.iter().skip_while(|a| *a != name).nth(1).cloned();
+    let preset = after("--models-preset").and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    // The last value counts: the model's own section comes after the general one.
+    let set = |key: &str| preset.lines().rev().find_map(|l| l.strip_prefix(key)?.strip_prefix(" = ")).unwrap_or("").to_string();
+    let port: u16 = after("--port").and_then(|p| p.parse().ok()).expect("--port");
     for s in std::net::TcpListener::bind(("127.0.0.1", port)).expect("the port").incoming() {
         let Ok(mut s) = s else { continue };
-        let mut request = [0; 4096];
-        let n = s.read(&mut request).unwrap_or(0);
-        let body = if request[..n].starts_with(b"GET /health") { r#"{"status":"ok"}"# } else { r#"{"data":[{"id":"fake"}]}"# };
-        let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+        let mut request = Vec::new();
+        let mut part = [0; 4096];
+        while !whole(&request) {
+            match s.read(&mut part) { Ok(n) if n > 0 => request.extend_from_slice(&part[..n]), _ => break }
+        }
+        let request = String::from_utf8_lossy(&request);
+        let (mut status, mut body) = ("200 OK", r#"{"status":"ok"}"#.to_string());
+        if request.starts_with("GET /v1/models") {
+            let model = serde_json::json!({ "id": "fake", "status": { "args": ["--model", set("model")] } });
+            body = serde_json::json!({ "data": [model] }).to_string();
+        } else if request.starts_with("POST") {
+            let limit: Vec<u64> = read("limit").unwrap_or_default().split_whitespace().filter_map(|n| n.parse().ok()).collect();
+            let over = |i: usize, key: &str| limit.get(i).is_some_and(|max| set(key).parse::<u64>().unwrap_or(0) > *max);
+            if (over(0, "c") || over(1, "ub")) && set("n-gpu-layers") != "auto" {
+                eprintln!("load c={} ub={}\nggml: Failed to allocate buffer of size 1\nend", set("c"), set("ub"));
+                (status, body) = ("500 Error", r#"{"error":{"message":"model exited"}}"#.into());
+            } else {
+                let delta = serde_json::json!({ "choices": [{ "delta": { "content": format!("c={} ub={} gpu={}", set("c"), set("ub"), set("n-gpu-layers")) } }] });
+                body = format!("data: {delta}\n\ndata: [DONE]\n\n");
+            }
+        }
+        let _ = s.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
     }
+}
+
+fn whole(request: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(request).to_lowercase();
+    let Some((head, _)) = text.split_once("\r\n\r\n") else { return false };
+    let length = head.split("content-length:").nth(1).and_then(|v| v.lines().next()?.trim().parse().ok()).unwrap_or(0);
+    request.len() >= head.len() + 4 + length
 }

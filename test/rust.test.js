@@ -216,6 +216,17 @@ test("serve does not claim a server it did not start", needsFake, async () => {
     assert.match((await run(RUST, ["ps"])).out, /not running/);
   }
 
+  // A second one on another port is the one that stop ends.
+  await run(RUST, ["serve"]);
+  const one = JSON.parse(fs.readFileSync(RUN, "utf8"));
+  await run(RUST, ["serve", "--port", String(await freePort())]);
+  const other = JSON.parse(fs.readFileSync(RUN, "utf8"));
+  assert.notStrictEqual(other.port, one.port);
+  assert.match((await run(RUST, ["stop"])).out, /stopped/);
+  assert.ok(await gone(other.pid));
+  process.kill(one.pid);
+  await gone(one.pid);
+
   put(".arcflare/config.json", JSON.stringify({ port: 70000, llamaServer: exe }));
   assert.match((await run(RUST, ["serve"])).err, /not a port: 70000/);
   put(".arcflare/config.json", JSON.stringify({ port, llamaServer: exe }));
@@ -240,8 +251,8 @@ test("serve says why it cannot start", needsFake, async () => {
     assert.match((await same(["serve", "--port", String(other.address().port)])).err, who);
     await new Promise((r) => other.close(r));
   }
-  put(".arcflare/config.json", JSON.stringify({ backend: "cuda" }));
-  assert.match((await same(["serve", "--port", String(await freePort())])).err, /isn't installed/); // the Node version's answer
+  put(".arcflare/config.json", JSON.stringify({ llamaServer: path.join(home, "none") }));
+  assert.match((await same(["serve", "--port", String(await freePort())])).err, /isn't installed/); // the Node version offers to download it
 });
 
 test("run answers one question with the model that the server has", { skip }, async () => {
@@ -288,6 +299,8 @@ test("run answers one question with the model that the server has", { skip }, as
     assert.strictEqual(cut.code, 1);
     assert.match(cut.err, /closed the answer early|reset/i);
 
+    assert.match((await same(["run", "", "q"])).err, /no model matching/);
+
     // An Arc of the user's own with that name is the Node version's.
     answer = (res) => res.end(say({ content: "arc" }));
     put(".arcflare/arcs/mine.Modelfile", "FROM asked-1b\nSYSTEM Be brief.\n");
@@ -295,6 +308,61 @@ test("run answers one question with the model that the server has", { skip }, as
     assert.strictEqual(asked[1].messages[0].role, "system");
   } finally { srv.closeAllConnections(); srv.close(); }
 });
+
+test("run loads a model with the same settings, and gives up the same things until it fits", needsFake, async () => {
+  const GB = 1024;
+  const meta = (extra) => gguf({ "general.architecture": S("q"), "q.context_length": N(262144), "q.block_count": N(48), "q.embedding_length": N(2048),
+    "q.attention.head_count": N(32), "q.attention.head_count_kv": N(8), "q.attention.key_length": N(128), ...extra });
+  put(".arcflare/models/fit/Fit-9B-Q4_K_M.gguf", meta());
+  put(".arcflare/models/fit/mmproj-Fit-F16.gguf", "x");
+  put(".arcflare/models/moe/Moe-9B-Q4_K_M.gguf", meta({ "q.expert_count": N(8), "q.full_attention_interval": N(4) }));
+  put(".arcflare/models/head/Head-9B-Q4_K_M.gguf", meta({ "q.nextn_predict_layers": N(1), "q.attention.kv_lora_rank": N(512), "q.rope.dimension_count": N(64) }));
+  put(".arcflare/models/drafted/Drafted-9B-Q4_K_M.gguf", meta());
+  put(".arcflare/models/elsewhere/mtp-Drafted-9B-Q8_0.gguf", "x");
+  put(".arcflare/models/Bare.gguf", gguf({}));
+  // Two builds: the CUDA one sees no device, so the Vulkan one is used.
+  for (const dir of ["cuda", "vulkan"]) {
+    const exe = put(`llamacpp/${dir}/llama-server${path.extname(RUST)}`, fs.readFileSync(FAKE));
+    fs.chmodSync(exe, 0o755);
+    fs.utimesSync(exe, 1.7e9, 1.7e9 + 0.25);   // a time that both print the same: see the key in backend.rs
+  }
+  const port = await freePort();
+  const PRESET = path.join(af, "models.ini"), BUILDS = path.join(af, "backends.json");
+
+  async function both({ model = "fit-9b", free = 90 * GB, limit, cfg }) {
+    put(".arcflare/config.json", JSON.stringify({ port, backend: null, ...cfg }));
+    put(".arcflare/devices", `Available devices:\n  Vulkan0: A card (RADV) (${free + 1000} MiB, ${free} MiB free)\n`);
+    fs.rmSync(path.join(af, "limit"), { force: true });
+    if (limit) put(".arcflare/limit", limit);
+    const seen = [];
+    for (const [cmd, ...pre] of [[process.execPath, JS], [RUST]]) {
+      for (const f of [PRESET, BUILDS, LOG]) fs.rmSync(f, { force: true });
+      const asked = await run(cmd, [...pre, "run", model, "q"]);
+      const tries = fs.readFileSync(LOG, "utf8").match(/^load .*$/gm);
+      seen.push({ asked, tries, preset: fs.readFileSync(PRESET, "utf8"), builds: JSON.parse(fs.readFileSync(BUILDS, "utf8")), exe: JSON.parse(fs.readFileSync(RUN, "utf8")).exe });
+      await run(cmd, [...pre, "stop"]);
+    }
+    assert.deepStrictEqual(seen[1], seen[0]);
+    return seen[1];
+  }
+
+  const roomy = await both({});
+  assert.strictEqual(roomy.asked.out, "c=262144 ub=2048 gpu=99\n");
+  assert.match(roomy.preset, /mmproj = .*mmproj-Fit-F16\.gguf/);
+  assert.match((await both({ free: 28 * GB })).preset, /c = 262144\ncache-type-k = q8_0/);
+  assert.match((await both({ free: 20 * GB })).preset, /c = 65536\ncache-type-k = f16/);
+  assert.match((await both({ free: 500 })).preset, /c = 16384/);
+  assert.match((await both({ model: "moe-9b", free: 20 * GB })).preset, /spec-type = ngram-simple,ngram-mod\n$/);
+  assert.match((await both({ model: "head-9b" })).preset, /spec-type = draft-mtp\n$/);
+  assert.match((await both({ model: "drafted-9b" })).preset, /model-draft = .*mtp-Drafted.*\nspec-type = draft-mtp\n$/);
+  await both({ model: "bare", cfg: { ubatch: "700", spec: "off" } });
+
+  const less = await both({ limit: "70000 512" }); // smaller batch first, then half the context, twice
+  assert.deepStrictEqual(less.tries, ["load c=262144 ub=2048", "load c=262144 ub=512", "load c=131072 ub=512"]);
+  assert.strictEqual(less.asked.out, "c=65536 ub=512 gpu=99\n");
+  const cpu = await both({ free: 500, limit: "1 1" });
+  assert.strictEqual(cpu.asked.out, "c=8192 ub=512 gpu=auto\n");
+}, 90000);
 
 test("every other command, and LM Studio, goes to the Node version", { skip }, async () => {
   assert.match((await same(["--version"])).out, /^arcflare \d/);

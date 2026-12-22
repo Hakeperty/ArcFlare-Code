@@ -9,7 +9,17 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-pub struct Model { id: String, file: PathBuf, name: String, size: u64, mtime: f64, meta: Value }
+pub struct Model {
+    pub id: String, pub file: PathBuf, name: String, pub size: u64, mtime: f64, pub meta: Value,
+    /// Its eyes, and a small model that guesses ahead for it.
+    pub mmproj: Option<PathBuf>, pub mtp: Option<PathBuf>,
+}
+
+impl Model {
+    pub fn display_name(&self) -> &str {
+        self.meta["name"].as_str().filter(|n| !n.is_empty()).unwrap_or_else(|| self.id.split(':').next().unwrap_or(&self.id))
+    }
+}
 
 /// An absolute path without "." and "..", as Node's path.resolve gives it.
 pub fn resolve(p: &Path) -> PathBuf {
@@ -48,7 +58,7 @@ pub fn roots() -> Vec<PathBuf> {
     existing(all.into_iter().flatten(), Path::exists)
 }
 
-fn existing(paths: impl Iterator<Item = PathBuf>, ok: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+pub fn existing(paths: impl Iterator<Item = PathBuf>, ok: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for p in paths.map(|p| resolve(&p)) { if !out.contains(&p) && ok(&p) { out.push(p); } }
     out
@@ -56,7 +66,7 @@ fn existing(paths: impl Iterator<Item = PathBuf>, ok: impl Fn(&Path) -> bool) ->
 
 /// A folder's entries in the order Node lists them: the first of two models with one name wins.
 /// That is by name, except on Windows, where Node keeps the order of the disk.
-fn entries(dir: &Path) -> Vec<(String, PathBuf)> {
+pub fn entries(dir: &Path) -> Vec<(String, PathBuf)> {
     let mut out: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten()
         .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).collect();
     if !cfg!(windows) { out.sort(); }
@@ -94,7 +104,12 @@ fn strip_gguf(name: &str) -> &str {
 
 fn is_auxiliary(name: &str) -> bool {
     let n = name.to_lowercase();
-    n.starts_with("mmproj") || n.contains(".mmproj") || n.contains("-mmproj") || n.starts_with("mtp-") || n.contains("eagle3")
+    has_mmproj(&n) || n.starts_with("mtp-") || n.contains("eagle3")
+}
+
+fn has_mmproj(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.starts_with("mmproj") || n.contains(".mmproj") || n.contains("-mmproj")
 }
 
 /// Is this the quantisation at the end of a file name: Q4_K_M, UD-IQ2_XXS, BF16, MXFP4_MOE?
@@ -117,7 +132,7 @@ fn id_for(name: &str) -> String {
     }
 }
 
-fn mtime_ms(st: &fs::Metadata) -> f64 {
+pub fn mtime_ms(st: &fs::Metadata) -> f64 {
     st.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs() as f64 * 1000.0 + d.subsec_nanos() as f64 / 1e6)
 }
 
@@ -165,7 +180,9 @@ fn ollama_model(root: &Path, [host, ns, model, tag]: [&str; 4], manifest: &Path)
         _ => format!("{host}/{ns}/"),
     };
     let name = weights["from"].as_str().filter(|f| !f.is_empty()).map_or_else(|| name_of(&file), |f| name_of(Path::new(f)));
-    Some(Model { id: format!("{prefix}{model}:{tag}").to_lowercase(), name, size: st.len(), mtime: mtime_ms(&st), meta: Value::Null, file })
+    let eyes = man["layers"].as_array()?.iter().find(|l| l["mediaType"] == "application/vnd.ollama.image.projector");
+    let mmproj = eyes.and_then(|l| Some(root.join("blobs").join(l["digest"].as_str()?.replacen(':', "-", 1)))).filter(|p| p.exists());
+    Some(Model { id: format!("{prefix}{model}:{tag}").to_lowercase(), name, size: st.len(), mtime: mtime_ms(&st), meta: Value::Null, file, mmproj, mtp: None })
 }
 
 /// Every model, largest first, with what its header says.
@@ -174,12 +191,13 @@ pub fn discover() -> Vec<Model> {
     let mut hits = Vec::new();
     for r in &roots { walk(r, 5, &mut hits); }
     let (mut seen, mut models) = (HashSet::new(), Vec::new());
-    for file in hits {
-        let name = name_of(&file);
+    let draft = |name: &str| name.to_lowercase().starts_with("mtp-");
+    for file in &hits {
+        let name = name_of(file);
         let part = shard(&name);
         // The first part of a split model stands for all of it.
         if part.is_some_and(|(_, n, _)| n != 1) || is_auxiliary(&name) { continue; }
-        let Ok(st) = fs::metadata(&file) else { continue };
+        let Ok(st) = fs::metadata(file) else { continue };
         let id = id_for(&name);
         if !seen.insert(id.clone()) { continue; }
         let mut size = st.len();
@@ -188,7 +206,12 @@ pub fn discover() -> Vec<Model> {
                 .filter_map(|i: u32| fs::metadata(file.with_file_name(format!("{base}-{i:05}-of-{total}.gguf"))).ok()).map(|s| s.len()).sum();
             if sum > 0 { size = sum; }
         }
-        models.push(Model { id, name, size, mtime: mtime_ms(&st), meta: Value::Null, file });
+        // Next to the model. Hugging Face's cache can keep the guessing model in another folder: that one goes by family.
+        let beside = |test: &dyn Fn(&str) -> bool| hits.iter().rev().find(|h| h.parent() == file.parent() && test(&name_of(h))).cloned();
+        let family = |id: &str| id.split(':').next().map(String::from);
+        let mtp = beside(&draft).or_else(|| hits.iter().find(|h| { let n = name_of(h); draft(&n) && family(&id_for(&n[4..])) == family(&id) }).cloned());
+        let mmproj = beside(&|n| !draft(n) && has_mmproj(n));
+        models.push(Model { id, name, size, mtime: mtime_ms(&st), meta: Value::Null, file: file.clone(), mmproj, mtp });
     }
     // A model that Ollama imported from a file found above is the same weights twice.
     let same: HashSet<_> = models.iter().map(|m| (m.name.to_lowercase(), m.size)).collect();
@@ -200,16 +223,16 @@ pub fn discover() -> Vec<Model> {
     models
 }
 
-/// The file of the model that `want` names: by id, by id without the quantisation, by the name in the file, or by a part.
-pub fn find<'a>(all: &'a [Model], want: &str) -> Option<&'a Path> {
+/// The model that `want` names: by id, by id without the quantisation, by the name in the file, or by a part.
+pub fn find<'a>(all: &'a [Model], want: &str) -> Option<&'a Model> {
     let q = want.to_lowercase();
+    if q.is_empty() { return None; } // it is a part of every name
     let by = |test: &dyn Fn(&Model) -> bool| all.iter().find(|m| test(m));
     by(&|m| m.id == q)
         .or_else(|| by(&|m| m.id.split(':').next() == Some(&q)))
         .or_else(|| by(&|m| m.name.to_lowercase() == q))
         .or_else(|| by(&|m| m.id.contains(&q)))
         .or_else(|| by(&|m| m.name.to_lowercase().contains(&q)))
-        .map(|m| m.file.as_path())
 }
 
 /// Reading a header can mean megabytes, so what it says is kept in metadata.json, which the Node version shares.

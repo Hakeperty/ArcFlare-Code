@@ -2,9 +2,11 @@
 //! What is not here yet goes to the Node version, so every command works from the first day.
 
 mod ask;
+mod backend;
 mod engine;
 mod gguf;
 mod http;
+mod load;
 mod models;
 mod serve;
 mod ui;

@@ -1,5 +1,6 @@
 //! `arcflare serve`: start llama-server and leave it running. As in lib/serve.js and lib/engine.js.
 
+use crate::backend::{self, SERVER};
 use crate::{engine, env, fail, home, models, ui, user_home};
 use serde_json::{json, Value};
 use std::fs;
@@ -8,10 +9,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const SERVER: &str = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+/// Why the server is not running, with the end of its log when that says more.
+pub struct Down { pub why: String, pub log: String }
 
-/// The text for the terminal, or None when this is still the Node version's to do: a llama.cpp build has to be
-/// picked by backend, LM Studio's copy is used, or there is none yet and it offers to download one.
+/// The text for the terminal, or None when this is still the Node version's to do: LM Studio's copy of llama.cpp is
+/// used, or there is none yet and it offers to download one.
 pub fn serve(cfg: &Value, args: &[String]) -> Option<String> {
     let port = match args.iter().position(|a| a == "--port") {
         Some(i) => {
@@ -20,83 +22,86 @@ pub fn serve(cfg: &Value, args: &[String]) -> Option<String> {
         }
         None => engine::port(cfg),
     };
-    let ready = format!("  {} http://127.0.0.1:{port}/v1\n", ui::dim("OpenAI endpoint:"));
+    let exe = find_server(cfg).ok()??;
+    let mut spin: Option<ui::Spinner> = None;
+    let up = bring_up(cfg, &exe, port, args.iter().any(|a| a == "--restart"), &mut |seconds| {
+        let text = format!("starting llama-server… {seconds}s");
+        match &spin { Some(s) => s.update(text), None => spin = Some(ui::Spinner::new(&text)) }
+    });
+    match (up, spin) {
+        (Ok(()), Some(s)) => s.stop(&format!("{} llama-server ready on {}", ui::green(ui::sym().ok), ui::accent(&format!("127.0.0.1:{port}")))),
+        (Ok(()), None) => {}
+        (Err(down), None) => fail(&down.why),
+        (Err(down), Some(s)) => {
+            s.stop(&ui::red(&format!("✗ {}", down.why)));
+            if !down.log.is_empty() { println!("{}", ui::dim(&down.log)); }
+            std::process::exit(1);
+        }
+    }
+    Some(format!("  {} http://127.0.0.1:{port}/v1\n", ui::dim("OpenAI endpoint:")))
+}
 
-    let configured = cfg["llamaServer"].as_str().filter(|s| !s.is_empty());
-    if configured == Some("lmstudio-runtime") || (configured.is_none() && cfg.get("backend").is_some()) { return None; }
-    let exe = find_server(configured)?;
-
+/// Sees to it that the server runs. `tick` gets the seconds waited, from the moment that it has to be started.
+pub fn bring_up(cfg: &Value, exe: &Path, port: u16, restart: bool, tick: &mut dyn FnMut(f64)) -> Result<(), Down> {
+    let down = |why: String| Down { why, log: String::new() };
     if engine::healthy(port) {
-        if !args.iter().any(|a| a == "--restart") { return Some(ready); }
+        if !restart { return Ok(()); }
         engine::stop_and_wait();
         // A server that ArcFlare did not start is not ArcFlare's to stop: it stays, as in the Node version.
-        if engine::healthy(port) {
-            let line = |s: &str| format!("  {s}\n");
-            return Some(line("starting llama-server… 0s") + &line(&up(port)) + &ready);
-        }
+        if engine::healthy(port) { tick(0.0); return Ok(()); }
     } else if let Some(who) = engine::port_holder(port) {
-        fail(&format!("port {port} is already in use by {who}, so llama-server cannot start on it. Either\n      {}, or\n      \
+        return Err(down(format!("port {port} is already in use by {who}, so llama-server cannot start on it. Either\n      {}, or\n      \
             keep both: set \"port\": {} in {}",
             if who == "Ollama" { "stop Ollama (quit it from its tray or menu bar icon; on Linux: sudo systemctl stop ollama)" } else { "stop that program" },
-            u32::from(port) + 1, home().join("config.json").display()));
+            u32::from(port) + 1, home().join("config.json").display())));
     }
-
-    let log = home().join("server.log");
-    let (mut child, run) = start(cfg, &exe, port, &log).unwrap_or_else(|e| fail(&format!("could not start {}: {e}", exe.display())));
-    let spin = ui::Spinner::new("starting llama-server… 0s");
+    let (mut child, run) = start(cfg, exe, port).map_err(|e| down(format!("could not start {}: {e}", exe.display())))?;
     let t0 = Instant::now();
+    tick(0.0);
     loop {
         let alive = matches!(child.try_wait(), Ok(None));
         if engine::healthy(port) {
             // Again, for when another that started at the same time wrote itself down and then did not get the port.
             if alive { let _ = engine::record(&run); }
-            break;
+            return Ok(());
         }
-        if !alive || t0.elapsed() > Duration::from_secs(600) {
-            spin.stop(&ui::red("✗ llama-server did not come up"));
-            let text = fs::read(&log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-            let lines: Vec<&str> = text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
-            let tail = lines[lines.len().saturating_sub(25)..].join("\n");
-            if !tail.is_empty() { println!("{}", ui::dim(&tail)); }
-            std::process::exit(1);
-        }
-        spin.update(format!("starting llama-server… {}s", t0.elapsed().as_secs_f64().round()));
+        if !alive || t0.elapsed() > Duration::from_secs(600) { return Err(Down { why: "llama-server did not come up".into(), log: log_tail(25) }); }
+        tick(t0.elapsed().as_secs_f64().round());
         std::thread::sleep(Duration::from_millis(500));
     }
-    spin.stop(&up(port));
-    Some(ready)
 }
 
-fn up(port: u16) -> String {
-    format!("{} llama-server ready on {}", ui::green(ui::sym().ok), ui::accent(&format!("127.0.0.1:{port}")))
+/// The last lines of server.log.
+pub fn log_tail(n: usize) -> String {
+    let text = fs::read(log_file()).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let lines: Vec<&str> = text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
+fn log_file() -> PathBuf { home().join("server.log") }
 
-/// llama-server: the one that was set, the one on PATH, or one in a usual place.
-fn find_server(configured: Option<&str>) -> Option<PathBuf> {
+/// llama-server: the one that was set, the chosen or best build, the one on PATH, or one in a usual place.
+/// Err when LM Studio's copy is to be used, which is still the Node version's to find.
+pub fn find_server(cfg: &Value) -> Result<Option<PathBuf>, ()> {
+    let configured = cfg["llamaServer"].as_str().filter(|s| !s.is_empty());
+    if configured == Some("lmstudio-runtime") { return Err(()); }
+    if configured.is_none() && cfg.get("backend").is_some() {
+        if let Some(build) = backend::choose(cfg) { return Ok(Some(build.server)); }
+    }
     for set in [configured.map(String::from), env("ARCFLARE_LLAMA_SERVER")].into_iter().flatten() {
         let p = models::resolve(Path::new(&set));
-        if p.is_file() { return Some(p); }
-        if p.join(SERVER).exists() { return Some(p.join(SERVER)); }
+        if p.is_file() { return Ok(Some(p)); }
+        if p.join(SERVER).exists() { return Ok(Some(p.join(SERVER))); }
     }
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let on_path = std::env::split_paths(&path).filter(|d| d.is_absolute()).map(|d| d.join(SERVER)).find(|p| executable(p));
     let user = user_home();
     let usual = ["llamacpp/vulkan", "llamacpp/cuda", "llamacpp/rocm", "llamacpp", "llama.cpp/build/bin"].map(|d| user.join(d));
-    on_path.or_else(|| {
+    Ok(backend::on_path().or_else(|| {
         usual.into_iter().chain(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from)).map(|d| d.join(SERVER)).find(|p| p.exists())
-    })
-}
-
-fn executable(p: &Path) -> bool {
-    #[cfg(unix)]
-    return fs::metadata(p).is_ok_and(|m| m.is_file() && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0);
-    #[cfg(not(unix))]
-    return p.is_file();
+    }))
 }
 
 /// Starts it apart from this terminal, writing to server.log, and records it in server.json.
-fn start(cfg: &Value, exe: &Path, port: u16, log: &Path) -> std::io::Result<(Child, Value)> {
+fn start(cfg: &Value, exe: &Path, port: u16) -> std::io::Result<(Child, Value)> {
     // llama-server's own defaults keep 8 GB of prompts and four models in memory.
     let (cache_mib, models_max, sleep_seconds) = match cfg["memoryProfile"].as_str() {
         Some("lean") => (512, 1, 300),
@@ -110,7 +115,7 @@ fn start(cfg: &Value, exe: &Path, port: u16, log: &Path) -> std::io::Result<(Chi
         "--sleep-idle-seconds", &sleep_seconds.to_string()].map(String::from));
 
     fs::create_dir_all(home())?;
-    let mut out = fs::OpenOptions::new().create(true).append(true).open(log)?;
+    let mut out = fs::OpenOptions::new().create(true).append(true).open(log_file())?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
     writeln!(out, "\n=== {} {} {}", iso(now), exe.display(), args.join(" "))?;
 
@@ -123,7 +128,7 @@ fn start(cfg: &Value, exe: &Path, port: u16, log: &Path) -> std::io::Result<(Chi
     }
     detach(&mut cmd);
     let child = cmd.spawn().inspect_err(|e| { let _ = writeln!(out, "could not start {}: {e}", exe.display()); })?;
-    let run = json!({ "pid": child.id(), "port": port, "exe": exe.to_string_lossy(), "args": args, "log": log.to_string_lossy(), "started": now });
+    let run = json!({ "pid": child.id(), "port": port, "exe": exe.to_string_lossy(), "args": args, "log": log_file().to_string_lossy(), "started": now });
     engine::record(&run)?;
     Ok((child, run))
 }

@@ -8,13 +8,13 @@ released yet: the installers still give you the Node version. Answers do not get
 | 1 | `ls`, `ps`, `stop` | done |
 | 2 | `serve` | done |
 | 3a | `run <model> "question"`, when the server has the model | done |
-| 3b | loading a model | next |
-| 3c | the chat, and ArcFlare's own models (Arcs) | |
+| 3b | the same, loading the model first | done |
+| 3c | the chat, and ArcFlare's own models (Arcs) | next |
 | 4 | `pull` | |
 | 5 | a first download to try, and the rest one by one | |
 
 Everything else is handed to `bin/arcflare.js`, and so are `ps`, `stop` and `serve` when LM Studio is
-the engine. `serve` is also handed over when a backend was chosen, or when llama.cpp still has to be downloaded. Both
+the engine. `serve` is also handed over when llama.cpp still has to be downloaded. Both
 versions share `~/.arcflare`, so they can be used side by side.
 
 Known differences:

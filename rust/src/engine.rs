@@ -102,10 +102,11 @@ fn recorded() -> Option<(u64, String)> {
 }
 
 /// Writes down the server that was started. Of two that start at once only one gets the port, and the other must
-/// not take its place here: a record of a server that runs stays.
+/// not take its place here: a record of a server that runs on this port stays.
 pub fn record(run: &Value) -> std::io::Result<()> {
-    if recorded().is_some() { return Ok(()); }
-    std::fs::write(home().join("server.json"), serde_json::to_string_pretty(run)?)
+    let file = home().join("server.json");
+    if read_json(&file)["port"] == run["port"] && recorded().is_some() { return Ok(()); }
+    std::fs::write(file, serde_json::to_string_pretty(run)?)
 }
 
 /// Stops it and waits until it is gone, because until then it holds the port.
