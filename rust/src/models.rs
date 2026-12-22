@@ -200,6 +200,18 @@ pub fn discover() -> Vec<Model> {
     models
 }
 
+/// The file of the model that `want` names: by id, by id without the quantisation, by the name in the file, or by a part.
+pub fn find<'a>(all: &'a [Model], want: &str) -> Option<&'a Path> {
+    let q = want.to_lowercase();
+    let by = |test: &dyn Fn(&Model) -> bool| all.iter().find(|m| test(m));
+    by(&|m| m.id == q)
+        .or_else(|| by(&|m| m.id.split(':').next() == Some(&q)))
+        .or_else(|| by(&|m| m.name.to_lowercase() == q))
+        .or_else(|| by(&|m| m.id.contains(&q)))
+        .or_else(|| by(&|m| m.name.to_lowercase().contains(&q)))
+        .map(|m| m.file.as_path())
+}
+
 /// Reading a header can mean megabytes, so what it says is kept in metadata.json, which the Node version shares.
 fn load_meta(models: &mut [Model]) {
     let cache_file = home().join("metadata.json");

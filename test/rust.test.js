@@ -19,20 +19,20 @@ const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: 
   ARCFLARE_HOME: af, ARCFLARE_NO_UPDATE_CHECK: "1" };
 for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
 
-function run(cmd, args, extra) {
+function run(cmd, args, extra, input) {
   return new Promise((resolve, reject) => {
     const p = spawn(cmd, args, { env: { ...env, ...extra } });
     let out = "", err = "";
     p.stdout.on("data", (d) => { out += d; }); p.stderr.on("data", (d) => { err += d; });
     p.on("error", reject).on("close", (code) => resolve({ code, out, err }));
-    p.stdin.end();
+    p.stdin.on("error", () => {}).end(input);
   });
 }
 /** Runs both and returns what they agree on. `reset` puts back what the first one changed. */
-async function same(args, { extra, reset } = {}) {
-  const js = await run(process.execPath, [JS, ...args], extra);
+async function same(args, { extra, reset, input } = {}) {
+  const js = await run(process.execPath, [JS, ...args], extra, input);
   if (reset) reset();
-  const rust = await run(RUST, args, extra);
+  const rust = await run(RUST, args, extra, input);
   assert.deepStrictEqual(rust, js, args.join(" "));
   return js;
 }
@@ -207,10 +207,14 @@ test("serve does not claim a server it did not start", needsFake, async () => {
   await gone(theirs.pid);
 
   // Twice at once: one gets the port, and that is the one that stop ends.
-  const two = await Promise.all([run(RUST, ["serve"]), run(RUST, ["serve"])]);
-  assert.deepStrictEqual(two.map((x) => x.code), [0, 0], JSON.stringify(two));
-  assert.match((await run(RUST, ["stop"])).out, /stopped/);
-  assert.match((await run(RUST, ["ps"])).out, /not running/);
+  for (let i = 0; i < 5; i++) {
+    const two = await Promise.all([run(RUST, ["serve"]), run(RUST, ["serve"])]);
+    assert.deepStrictEqual(two.map((x) => x.code), [0, 0], JSON.stringify(two));
+    const { pid } = JSON.parse(fs.readFileSync(RUN, "utf8"));
+    assert.match((await run(RUST, ["stop"])).out, /stopped/);
+    assert.ok(await gone(pid));
+    assert.match((await run(RUST, ["ps"])).out, /not running/);
+  }
 
   put(".arcflare/config.json", JSON.stringify({ port: 70000, llamaServer: exe }));
   assert.match((await run(RUST, ["serve"])).err, /not a port: 70000/);
@@ -238,6 +242,58 @@ test("serve says why it cannot start", needsFake, async () => {
   }
   put(".arcflare/config.json", JSON.stringify({ backend: "cuda" }));
   assert.match((await same(["serve", "--port", String(await freePort())])).err, /isn't installed/); // the Node version's answer
+});
+
+test("run answers one question with the model that the server has", { skip }, async () => {
+  const file = put(".arcflare/models/Asked-1B-Q8_0.gguf", gguf({ "general.architecture": S("x") }));
+  let asked, answer;
+  const say = (delta) => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`;
+  const srv = http.createServer((req, res) => {
+    if (req.url === "/health") return res.end('{"status":"ok"}');
+    if (req.url === "/v1/models") {
+      return res.end(JSON.stringify({ data: [{ id: "other", status: { args: ["--model", "/x/other.gguf"] } }, { id: "asked:Q8_0", status: { args: ["--port", "1", "--model", file] } }] }));
+    }
+    let body = "";
+    req.on("data", (d) => { body += d; }).on("end", () => { asked.push(JSON.parse(body)); answer(res); });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  put(".arcflare/config.json", JSON.stringify({ port: srv.address().port }));
+  const both = async (args, opts) => { asked = []; const r = await same(["run", ...args], opts); assert.deepStrictEqual(asked[1], asked[0]); return r; };
+  try {
+    answer = async (res) => {
+      res.write(say({ role: "assistant", content: null }) + say({ reasoning_content: "hm" }));
+      const text = say({ content: "Grüße," }) + say({ content: " world\n" });
+      res.write(text.slice(0, 40));            // an event that arrives in two parts
+      await new Promise((r) => setTimeout(r, 30));
+      res.end(text.slice(40) + "data: [DONE]\n\n");
+    };
+    assert.strictEqual((await both(["asked", "what", "is this?"])).out, "Grüße, world\n\n");
+    assert.strictEqual(asked[0].model, "asked:Q8_0");
+    await both(["ASKED-1B:q8_0", "sum it up"], { input: "\n a file é\n" });
+    assert.strictEqual(asked[0].messages[0].content, "sum it up\n\na file é");
+
+    answer = (res) => { res.statusCode = 400; res.end('{"error":{"message":"too long"}}'); };
+    assert.match((await both(["asked", "q"])).err, /request failed: HTTP 400: too long/);
+    answer = (res) => { res.statusCode = 500; res.end(); };
+    assert.match((await both(["asked", "q"])).err, /HTTP 500$/m);
+    answer = (res) => res.end(say({ content: "half" }) + 'data: {"error":{"message":"out of memory"}}\n\n');
+    assert.match((await both(["asked", "q"])).err, /out of memory/);
+    answer = (res) => res.end(say({ content: " " }));
+    assert.match((await both(["asked", "q"])).err, /no answer/);
+
+    // Cut off in the middle: never passed off as a whole answer.
+    answer = (res) => { res.write(say({ content: "half" })); setTimeout(() => res.destroy(), 50); };
+    asked = [];
+    const cut = await run(RUST, ["run", "asked", "q"]);
+    assert.strictEqual(cut.code, 1);
+    assert.match(cut.err, /closed the answer early|reset/i);
+
+    // An Arc of the user's own with that name is the Node version's.
+    answer = (res) => res.end(say({ content: "arc" }));
+    put(".arcflare/arcs/mine.Modelfile", "FROM asked-1b\nSYSTEM Be brief.\n");
+    await both(["mine", "q"]);
+    assert.strictEqual(asked[1].messages[0].role, "system");
+  } finally { srv.closeAllConnections(); srv.close(); }
 });
 
 test("every other command, and LM Studio, goes to the Node version", { skip }, async () => {

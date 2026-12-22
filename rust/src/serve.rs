@@ -28,10 +28,7 @@ pub fn serve(cfg: &Value, args: &[String]) -> Option<String> {
 
     if engine::healthy(port) {
         if !args.iter().any(|a| a == "--restart") { return Some(ready); }
-        if engine::stop() {
-            // Until the old server is gone it would answer for the new one.
-            for _ in 0..50 { if !engine::healthy(port) { break; } std::thread::sleep(Duration::from_millis(200)); }
-        }
+        engine::stop_and_wait();
         // A server that ArcFlare did not start is not ArcFlare's to stop: it stays, as in the Node version.
         if engine::healthy(port) {
             let line = |s: &str| format!("  {s}\n");
@@ -51,8 +48,8 @@ pub fn serve(cfg: &Value, args: &[String]) -> Option<String> {
     loop {
         let alive = matches!(child.try_wait(), Ok(None));
         if engine::healthy(port) {
-            // Two that start at once both write server.json: the one that got the port has the last word.
-            if alive { let _ = record(&run); }
+            // Again, for when another that started at the same time wrote itself down and then did not get the port.
+            if alive { let _ = engine::record(&run); }
             break;
         }
         if !alive || t0.elapsed() > Duration::from_secs(600) {
@@ -74,9 +71,6 @@ fn up(port: u16) -> String {
     format!("{} llama-server ready on {}", ui::green(ui::sym().ok), ui::accent(&format!("127.0.0.1:{port}")))
 }
 
-fn record(run: &Value) -> std::io::Result<()> {
-    fs::write(home().join("server.json"), serde_json::to_string_pretty(run)?)
-}
 
 /// llama-server: the one that was set, the one on PATH, or one in a usual place.
 fn find_server(configured: Option<&str>) -> Option<PathBuf> {
@@ -130,7 +124,7 @@ fn start(cfg: &Value, exe: &Path, port: u16, log: &Path) -> std::io::Result<(Chi
     detach(&mut cmd);
     let child = cmd.spawn().inspect_err(|e| { let _ = writeln!(out, "could not start {}: {e}", exe.display()); })?;
     let run = json!({ "pid": child.id(), "port": port, "exe": exe.to_string_lossy(), "args": args, "log": log.to_string_lossy(), "started": now });
-    record(&run)?;
+    engine::record(&run)?;
     Ok((child, run))
 }
 

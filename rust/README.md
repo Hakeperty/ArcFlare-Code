@@ -7,7 +7,9 @@ released yet: the installers still give you the Node version. Answers do not get
 |---|---|---|
 | 1 | `ls`, `ps`, `stop` | done |
 | 2 | `serve` | done |
-| 3 | `run` | next |
+| 3a | `run <model> "question"`, when the server has the model | done |
+| 3b | loading a model | next |
+| 3c | the chat, and ArcFlare's own models (Arcs) | |
 | 4 | `pull` | |
 | 5 | a first download to try, and the rest one by one | |
 

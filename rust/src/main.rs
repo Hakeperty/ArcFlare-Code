@@ -1,8 +1,10 @@
 //! ArcFlare in Rust, moved over one command at a time (rust/README.md has the plan).
 //! What is not here yet goes to the Node version, so every command works from the first day.
 
+mod ask;
 mod engine;
 mod gguf;
+mod http;
 mod models;
 mod serve;
 mod ui;
@@ -21,6 +23,7 @@ fn main() {
         Some("ls" | "list" | "models") => print(&models::list(&models::discover())),
         Some("ps" | "status") if !lmstudio => print(&engine::status(engine::port(&cfg))),
         Some("stop") if !lmstudio => print(engine::stop_message().as_str()),
+        Some("run") if !lmstudio => if !ask::ask(&cfg, &args) { node() },
         Some("serve") if !lmstudio => match serve::serve(&cfg, &args) {
             Some(text) => print(&text),
             None => node(),

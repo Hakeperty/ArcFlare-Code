@@ -1,9 +1,9 @@
 //! The llama-server ArcFlare runs: is it up, what has it loaded, stop it. As in lib/engine.js.
 
-use crate::{fail, home, read_json, ui};
+use crate::{fail, home, http, models, read_json, ui};
 use serde_json::Value;
-use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpStream};
+use std::io::Read;
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -17,53 +17,27 @@ pub fn port(cfg: &Value) -> u16 {
     })
 }
 
-/// The whole reply of the local server, with its head.
-/// HTTP/1.0, so the reply ends when the server closes it.
-fn fetch(port: u16, route: &str, timeout: Duration) -> std::io::Result<Vec<u8>> {
-    // Windows tries a closed port for two seconds before it says so.
-    let mut s = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), timeout.max(Duration::from_secs(4)))?;
-    s.set_read_timeout(Some(timeout))?;
-    s.set_write_timeout(Some(timeout))?;
-    // In one piece: write! on a socket sends every part by itself, and a server may answer and close after the first.
-    s.write_all(format!("GET {route} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes())?;
-    let mut reply = Vec::new();
-    s.read_to_end(&mut reply)?;
-    Ok(reply)
+fn fetch(port: u16, route: &str, timeout: Duration) -> std::io::Result<(u16, Vec<u8>)> {
+    let mut reply = http::send(port, "GET", route, "", Some(timeout))?;
+    let mut body = Vec::new();
+    reply.read_to_end(&mut body)?;
+    Ok((reply.status, body))
 }
 
 /// Who answers on this port, if anyone. Only a refused connection means that it is free.
 pub fn port_holder(port: u16) -> Option<&'static str> {
     match fetch(port, "/", Duration::from_millis(1500)) {
         Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => None,
-        Ok(reply) if String::from_utf8_lossy(&reply).to_lowercase().contains("ollama") => Some("Ollama"),
+        Ok((_, body)) if String::from_utf8_lossy(&body).to_lowercase().contains("ollama") => Some("Ollama"),
         _ => Some("another program"),
     }
 }
 
 /// A JSON page from the local server; None on any failure.
 fn get(port: u16, route: &str, timeout: Duration) -> Option<Value> {
-    let reply = fetch(port, route, timeout).ok()?;
-    let split = reply.windows(4).position(|w| w == b"\r\n\r\n")?;
-    let head = std::str::from_utf8(&reply[..split]).ok()?.to_lowercase();
-    let status: u16 = head.split(' ').nth(1)?.parse().ok()?;
+    let (status, body) = fetch(port, route, timeout).ok()?;
     if status >= 400 { return None; }
-    let body = &reply[split + 4..];
-    // Not allowed in a reply to HTTP/1.0, but some servers do it.
-    let chunked = head.lines().any(|l| l.starts_with("transfer-encoding:") && l.contains("chunked"));
-    if chunked { serde_json::from_slice(&unchunk(body)?).ok() } else { serde_json::from_slice(body).ok() }
-}
-
-/// "5\r\nhello\r\n0\r\n\r\n" -> "hello"
-fn unchunk(mut b: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    loop {
-        let line = b.windows(2).position(|w| w == b"\r\n")?;
-        let size = usize::from_str_radix(std::str::from_utf8(&b[..line]).ok()?.split(';').next()?.trim(), 16).ok()?;
-        if size == 0 { return Some(out); }
-        b = &b[line + 2..];
-        out.extend_from_slice(b.get(..size)?);
-        b = b.get(size.checked_add(2)?..)?;
-    }
+    serde_json::from_slice(&body).ok()
 }
 
 pub fn healthy(port: u16) -> bool {
@@ -82,10 +56,27 @@ pub fn status(port: u16) -> String {
     out
 }
 
+/// The name the running server gives this model file. It renames what models.ini says, so the file decides.
+pub fn served_id(port: u16, file: &Path) -> Option<String> {
+    let served = get(port, "/v1/models", Duration::from_secs(4))?;
+    let entries: Vec<(&str, Vec<&str>)> = served["data"].as_array()?.iter().filter_map(|m| {
+        Some((m["id"].as_str()?, m["status"]["args"].as_array().into_iter().flatten().filter_map(Value::as_str).collect()))
+    }).collect();
+    let low = |p: &Path| models::resolve(p).to_string_lossy().to_lowercase();
+    let want = low(file);
+    let exact = entries.iter().find(|(_, args)| {
+        args.iter().skip_while(|a| **a != "--model").nth(1).is_some_and(|p| low(Path::new(p)) == want)
+    });
+    let name = file.file_name()?.to_string_lossy().to_lowercase();
+    exact.or_else(|| entries.iter().find(|(_, args)| args.iter().any(|a| a.to_lowercase().ends_with(&name)))).map(|(id, _)| id.to_string())
+}
+
 /// Is `pid` still llama-server? After a crash or a restart, server.json can name a process that now belongs
 /// to another program, which must not be killed.
 fn owns(pid: u64, exe: &str) -> bool {
     if cfg!(target_os = "linux") {
+        // One that ended but was not cleaned up by its parent yet has a name and no program.
+        if std::fs::read_link(format!("/proc/{pid}/exe")).is_err() { return false; }
         // The kernel keeps only the first 15 characters of a name.
         return std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|n| exe.starts_with(&n.trim().to_lowercase()));
     }
@@ -100,15 +91,33 @@ fn owns(pid: u64, exe: &str) -> bool {
     else { !out.is_empty() && exe.starts_with(out.rsplit('/').next().unwrap_or("")) }
 }
 
-pub fn stop() -> bool {
-    let file = home().join("server.json");
-    let run = read_json(&file);
-    let Some(pid) = run["pid"].as_u64().filter(|&p| p > 0) else { return false };
+/// The server that server.json names, if it still runs: its process number and program name.
+fn recorded() -> Option<(u64, String)> {
+    let run = read_json(&home().join("server.json"));
+    let pid = run["pid"].as_u64().filter(|&p| p > 0)?;
     let default = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
     let exe = run["exe"].as_str().unwrap_or(default);
     let exe = exe.rsplit(if cfg!(windows) { &['/', '\\'][..] } else { &['/'][..] }).next().unwrap_or(default).to_lowercase();
-    let ours = owns(pid, &exe);
-    if ours {
+    owns(pid, &exe).then_some((pid, exe))
+}
+
+/// Writes down the server that was started. Of two that start at once only one gets the port, and the other must
+/// not take its place here: a record of a server that runs stays.
+pub fn record(run: &Value) -> std::io::Result<()> {
+    if recorded().is_some() { return Ok(()); }
+    std::fs::write(home().join("server.json"), serde_json::to_string_pretty(run)?)
+}
+
+/// Stops it and waits until it is gone, because until then it holds the port.
+pub fn stop_and_wait() {
+    let Some((pid, exe)) = recorded() else { stop(); return };
+    stop();
+    for _ in 0..100 { if !owns(pid, &exe) { break; } std::thread::sleep(Duration::from_millis(100)); }
+}
+
+fn stop() -> bool {
+    let ours = recorded();
+    if let Some((pid, _)) = ours {
         // An error means that it is gone already.
         #[cfg(windows)]
         let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).output();
@@ -117,8 +126,8 @@ pub fn stop() -> bool {
             let _ = rustix::process::kill_process(p, rustix::process::Signal::TERM);
         }
     }
-    let _ = std::fs::remove_file(file);
-    ours
+    let _ = std::fs::remove_file(home().join("server.json"));
+    ours.is_some()
 }
 
 pub fn stop_message() -> String {
