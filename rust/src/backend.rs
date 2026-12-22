@@ -170,8 +170,8 @@ fn ask(program: &str, args: &[&str]) -> Option<String> {
 fn used_bytes(total: Option<f64>) -> Option<f64> {
     if cfg!(windows) {
         let sum = ask("powershell", &["-NoProfile", "-Command", "(Get-Counter '\\GPU Process Memory(*)\\Dedicated Usage' -ErrorAction SilentlyContinue)\
-            .CounterSamples | Measure-Object -Property CookedValue -Sum | Select-Object -ExpandProperty Sum"])?;
-        // No answer is JavaScript's Number(""): nothing in use.
+            .CounterSamples | Measure-Object -Property CookedValue -Sum | Select-Object -ExpandProperty Sum"]).unwrap_or_default();
+        // No answer, or no PowerShell, is JavaScript's Number(""): nothing in use.
         return if sum.trim().is_empty() { Some(0.0) } else { sum.trim().parse().ok().filter(|n| *n >= 0.0) };
     }
     if let Some(mib) = ask("nvidia-smi", &["--query-gpu=memory.used", "--format=csv,noheader,nounits"]).and_then(|t| t.lines().next()?.trim().parse::<f64>().ok()) {
