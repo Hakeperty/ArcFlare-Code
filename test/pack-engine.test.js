@@ -90,6 +90,15 @@ test("strata runs a model that is here, answers, and is stopped as ArcFlare's ow
   assert.match((await run("run", "qwen4", "hi")).err, /Strata runs \.gguf and \.strata files/);
 });
 
+test("two that start strata at once take turns, and stop ends what is left", { skip }, async () => {
+  const port = await freePort(), before = calls().length;
+  put(".arcflare/config.json", JSON.stringify({ port, engine: "strata" }));
+  await Promise.all([run("run", "known-7b"), run("run", "known-7b")]);
+  assert.deepStrictEqual(calls().slice(before).map((c) => c.includes("--stop")), [false, true, false]);
+  assert.match((await run("stop")).out, /stopped/);
+  assert.ok(await closes(port));
+});
+
 test("basalt gets less context until it fits, and stop ends its server too", { skip }, async () => {
   const port = await freePort();
   put(".arcflare/config.json", JSON.stringify({ port, engine: "basalt" }));

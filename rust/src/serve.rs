@@ -101,7 +101,12 @@ impl Lock {
     }
 }
 
-impl Drop for Lock { fn drop(&mut self) { let _ = fs::remove_file(&self.0); } }
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // Only its own: when starting took so long that the lock expired, it may be another's by now.
+        if fs::read_to_string(&self.0).is_ok_and(|p| p == std::process::id().to_string()) { let _ = fs::remove_file(&self.0); }
+    }
+}
 
 /// The last lines of server.log.
 pub fn log_tail(n: usize) -> String {
