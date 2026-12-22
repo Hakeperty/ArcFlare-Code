@@ -2,7 +2,7 @@
 # reading package.json on main; this adds the tag and the release notes on GitHub, which /changelog on arcflare.net
 # shows. A version bump ("CLI 1.3.0: ...") must add release-notes/<version>.md, the notes for that release.
 # The job that publishes only reads package.json and the notes. The Rust version for `arcflare rust` is built after that, by a
-# workflow that cannot write anything, and added to the release when all of it is there.
+# workflow that cannot write anything, and added to the release for the systems where that worked. Run the failed jobs again to add the rest.
 
 name: release
 
@@ -61,6 +61,7 @@ jobs:
 
   add-rust:
     needs: [release, rust]
+    if: ${{ !cancelled() && needs.release.outputs.tag != '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
