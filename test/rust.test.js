@@ -483,9 +483,46 @@ test("an Arc runs on the same model with the same instructions and settings", { 
     }
     fs.rmSync(path.join(home, "llamacpp"), { recursive: true });
 
-    // An old copy: the Node version asks the site, and goes on with what it has when there is no answer.
-    sent([], 7 * 3600000);
-    await both("arc-code", "q");
+    // An old copy: the site is asked again, and without a good answer what is here still counts.
+    let answer, calls = 0;
+    const site = http.createServer((req, res) => { calls++; assert.ok(req.url === "/api/arcs" || req.url === "/there"); answer(res, req.url); });
+    await new Promise((r) => site.listen(0, "127.0.0.1", r));
+    try {
+      cfg({ hub: `http://127.0.0.1:${site.address().port}//` });
+      const base = { slug: "m", ref: "me/Mine-7B-GGUF:Q8_0", gb: 5, license: "MIT" }, whole = { id: "arc-code", name: "Arc Code Two", prompt: "Better.", bases: [base] };
+      const list = [whole, null, 7, { id: "Arc-Big" }, { id: "../x" }, { id: "arc-" }, { id: "arc-long", name: "é".repeat(401), focus: "é".repeat(400), prompt: "x".repeat(24001) },
+        { ...whole, id: "arc-more", side: "other", group: "task", needs: ["web", "shell", "desktop"], extra: 1, prompt: " ", description: 5, sampling: { temperature: 0.25, top_k: 20, seed: 3 } },
+        { id: "arc-bases", side: "abliterated", group: "x", sampling: { seed: 1 }, bases: [base, { ...base, ref: "me/x; rm" }, { ...base, gb: 0 }, { ...base, slug: 1 }, null, { slug: "n", ref: "a/b", gb: 2.5 }] }];
+      const old = () => { calls = 0; sent([{ ...whole, prompt: "Old." }], 7 * 3600000); };
+      const kept = () => { const { fetchedAt, ...rest } = arcs.readCache(DAT); return { ...rest, now: Date.now() - Date.parse(fetchedAt) < 60000 }; };
+      /** With both from an old copy: how the instructions start, and what is kept. */
+      const each = async (start, reply, before = old) => {
+        answer = reply;
+        const seen = [];
+        for (const [cmd, ...pre] of [[process.execPath, JS], [RUST]]) {
+          before(); calls = 0; asked = [];
+          assert.strictEqual((await run(cmd, [...pre, "run", "arc-code", "q"], extra)).out, "ok\n");
+          assert.ok(calls, "the site was not asked");
+          assert.ok(asked[0].messages[0].content.startsWith(start), asked[0].messages[0].content.slice(0, 40));
+          seen.push(fs.existsSync(DAT) && kept());
+        }
+        assert.deepStrictEqual(seen[1], seen[0]);
+      };
+      const send = (body, code = 200) => (res) => { res.statusCode = code; res.end(typeof body === "string" ? body : JSON.stringify(body)); };
+      await each("Better.", send({ arcs: list }));
+      await each("Better.", send({ arcs: list }), () => fs.rmSync(DAT, { force: true }));
+      if (process.platform !== "win32") assert.strictEqual(fs.statSync(DAT).mode & 0o777, 0o600);
+      calls = 0;
+      await both("arc-code", "q"); // the copy is new now
+      assert.strictEqual(calls, 0);
+      assert.match((await run(RUST, ["run", "arc-code", "q"], { PATH: "/nonexistent" })).out, /^ok/);
+      await each("Better.", (res, url) => { if (url === "/there") return send({ arcs: list })(res); res.writeHead(307, { Location: "/there" }); res.end(); });
+      await each("Better.", send({ arcs: [whole] }), () => sent([])); // a new copy, of another site
+      for (const bad of [send("{}"), send("no"), send({ arcs: [whole] }, 500), (res) => res.destroy()]) await each("Old.", bad);
+      await each("Old.", (res) => res.write("{")); // four seconds, and no more
+      await each("You are Arc Code", send("", 404), () => fs.rmSync(DAT, { force: true }));
+    } finally { site.closeAllConnections(); site.close(); }
+    cfg();
     sent([]);
   } finally { srv.closeAllConnections(); srv.close(); }
 

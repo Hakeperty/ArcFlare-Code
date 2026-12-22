@@ -1,13 +1,15 @@
 //! Arcs, ArcFlare's own models, and the user's own from `arcflare create`: which one was asked for, which model it runs on
-//! and its instructions. As lib/arcs.js. Listing and making them, and fetching their latest instructions, is still the Node version's.
+//! and its instructions, the latest ones from the site. As lib/arcs.js. Listing and making them is still the Node version's.
 
 use crate::models::Model;
 use crate::modelfile::{self, Base};
-use crate::{backend, env, home, serve};
-use serde_json::{Map, Value};
+use crate::{backend, env, home, net, serve};
+use base64::{prelude::BASE64_STANDARD as BASE64, Engine};
+use serde_json::{json, Map, Value};
 use std::fs;
-use std::io::Read;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::io::{Read, Write};
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub struct Arc { id: String, pub name: String, prompt: String, bases: Vec<Base>, sampling: Map<String, Value>, custom: bool }
 
@@ -31,15 +33,19 @@ pub fn asked(cfg: &Value, args: &mut Vec<String>) -> Asked {
     let named = args.get(1).filter(|a| looks_like_arc(a, &own));
     let standing = cfg["arc"].as_str().filter(|a| !a.is_empty());
     let Some(want) = flagged.as_deref().or(named.map(String::as_str)).or(standing) else { return Asked::No };
-    let Some(sent) = fresh_copy(cfg) else { return Asked::Node };
     let by_name = flagged.is_none() && named.is_some();
-    find(want, all(&sent, own)).map_or(Asked::Node, |arc| Asked::Yes(arc, by_name))
+    find(want, all(&sent(cfg), own)).map_or(Asked::Node, |arc| Asked::Yes(arc, by_name))
 }
 
 fn looks_like_arc(name: &str, own: &[Arc]) -> bool {
     let name = name.trim().to_lowercase();
-    let mut parts = name.split('-');
-    (parts.next() == Some("arc") && parts.all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric()))) || own.iter().any(|a| a.id == name)
+    arc_name(&name) || own.iter().any(|a| a.id == name)
+}
+
+/// "arc", "arc-code", "arc-pocket-agent".
+fn arc_name(id: &str) -> bool {
+    let mut parts = id.split('-');
+    parts.next() == Some("arc") && parts.all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
 }
 
 fn from_file(id: &str, text: &str, custom: bool) -> Option<Arc> {
@@ -60,28 +66,61 @@ fn own() -> Vec<Arc> {
     }).collect()
 }
 
-/// What the site sent for the Arcs, kept in arcs.dat. None when that is six hours old: the Node version asks again.
-fn fresh_copy(cfg: &Value) -> Option<Value> {
-    let text = fs::read_to_string(home().join("arcs.dat")).ok()?;
-    let mut json = Vec::new();
-    flate2::read::GzDecoder::new(&base64(text.trim().strip_prefix("ARCS1:")?)?[..]).read_to_end(&mut json).ok()?;
-    let kept: Value = serde_json::from_slice(&json).ok()?;
+/// What the site sent for the Arcs, kept in arcs.dat. When that is six hours old the site is asked again, and without an answer it still counts.
+fn sent(cfg: &Value) -> Value {
+    let file = home().join("arcs.dat");
+    let kept = read(&file).unwrap_or_default();
     let site = env("ARCFLARE_HUB").or_else(|| cfg["hub"].as_str().filter(|h| !h.is_empty()).map(String::from)).unwrap_or_else(|| "https://arcflare.net".into());
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_millis() as u64;
+    let site = site.trim_end_matches('/');
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64);
     // Both are written the same way, so the order of the letters is the order in time.
-    let fresh = kept["url"] == site.trim_end_matches('/') && kept["arcs"].is_array() && kept["fetchedAt"].as_str()? > serve::iso(now - 6 * 3_600_000).as_str();
-    fresh.then_some(kept)
+    let fresh = kept["fetchedAt"].as_str().is_some_and(|at| at > serve::iso(now.saturating_sub(6 * 3_600_000)).as_str());
+    if fresh && kept["url"] == site && kept["arcs"].is_array() { return kept; }
+    let Ok((200..=299, answer)) = net::json(&format!("{site}/api/arcs"), None, Some(Duration::from_secs(4))) else { return kept };
+    let Some(list) = answer["arcs"].as_array() else { return kept };
+    let new = json!({ "fetchedAt": serve::iso(now), "url": site, "arcs": list.iter().filter_map(clean).collect::<Vec<_>>() });
+    let _ = write(&file, &new); // a copy that cannot be kept is only another fetch next time
+    new
 }
 
-fn base64(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() / 4 * 3);
-    let (mut bits, mut n) = (0u32, 0);
-    for c in text.trim_end_matches('=').bytes() {
-        let v = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".iter().position(|&x| x == c)?;
-        bits = bits << 6 | v as u32;
-        n += 6;
-        if n >= 8 { n -= 8; out.push((bits >> n) as u8); }
+fn read(file: &Path) -> Option<Value> {
+    let text = fs::read_to_string(file).ok()?;
+    let packed = BASE64.decode(text.trim().strip_prefix("ARCS1:")?).ok()?;
+    let mut json = Vec::new();
+    flate2::read::GzDecoder::new(&packed[..]).read_to_end(&mut json).ok()?;
+    serde_json::from_slice(&json).ok()
+}
+
+fn write(file: &Path, all: &Value) -> std::io::Result<()> {
+    fs::create_dir_all(home())?;
+    let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    packed.write_all(all.to_string().as_bytes())?;
+    let mut to = fs::OpenOptions::new();
+    to.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut to, 0o600);
+    to.open(file)?.write_all(format!("ARCS1:{}\n", BASE64.encode(packed.finish()?)).as_bytes())
+}
+
+/// One Arc as the site sent it, checked. What it sends becomes a model's instructions and a download command, so what does not have
+/// the shape that it should have is left out.
+fn clean(a: &Value) -> Option<Value> {
+    let id = a["id"].as_str().filter(|id| arc_name(id))?;
+    let mut out = json!({ "id": id });
+    let short = |v: &Value, most: usize| v.as_str().is_some_and(|s| s.encode_utf16().count() <= most);
+    for k in ["name", "focus", "description"] { if short(&a[k], 400) { out[k] = a[k].clone(); } }
+    for (k, all) in [("side", &["standard", "abliterated"][..]), ("group", &["general", "task", "security"])] {
+        if a[k].as_str().is_some_and(|v| all.contains(&v)) { out[k] = a[k].clone(); }
     }
+    if short(&a["prompt"], 24000) && !a["prompt"].as_str()?.trim().is_empty() { out["prompt"] = a["prompt"].clone(); }
+    if let Some(needs) = a["needs"].as_array() { out["needs"] = needs.iter().filter(|n| *n == "web" || *n == "desktop").cloned().collect(); }
+    let bases: Vec<_> = a["bases"].as_array().into_iter().flatten()
+        .filter(|b| b["slug"].is_string() && b["ref"].as_str().is_some_and(modelfile::is_ref) && b["gb"].as_f64().is_some_and(|gb| gb > 0.0))
+        .map(|b| json!({ "slug": b["slug"], "ref": b["ref"], "gb": b["gb"], "license": b["license"].as_str().unwrap_or_default() })).collect();
+    if !bases.is_empty() { out["bases"] = bases.into(); }
+    let sampling: Map<_, _> = ["temperature", "top_p", "top_k", "min_p"].iter().filter(|k| a["sampling"][**k].is_number())
+        .map(|k| (k.to_string(), a["sampling"][*k].clone())).collect();
+    if !sampling.is_empty() { out["sampling"] = sampling.into(); }
     Some(out)
 }
 

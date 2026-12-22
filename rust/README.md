@@ -12,8 +12,8 @@ released yet: the installers still give you the Node version. Answers do not get
 | 3c | `run <model>`: the chat | done |
 | 3d | `run` with an Arc (ArcFlare's own models, and those from `arcflare create`), `--arc`, `--no-arc` | done |
 | 4 | `pull` | done |
-| 5 | fetching the instructions of the Arcs without Node.js | next |
-| 6 | a first download to try, and the rest one by one | |
+| 5 | fetching the instructions of the Arcs without Node.js | done |
+| 6 | a first download to try, and the rest one by one | next |
 
 Everything else is handed to `bin/arcflare.js`, and so are `ps`, `stop` and `serve` when LM Studio is
 the engine. `serve` is also handed over when llama.cpp still has to be downloaded. Both
@@ -27,12 +27,10 @@ Known differences:
   current folder.
 - The chat does not do `/rc`, `/update` and `/report` itself: it says which command does. It does not mention a new ArcFlare
   version when it starts. With `--rc` or another option after the model it is the Node version's chat.
-- The site's latest instructions for the Arcs are used from the copy in `arcs.dat`. When that is six hours old or not there, the Node
-  version fetches them and does that run. It also says how to get an Arc's model when it is not here. `arcs`, `create` and
-  `show` are still the Node version's.
+- The Node version says how to get an Arc's model when it is not here. `arcs`, `create` and `show` are still the Node version's.
 - A `PARAMETER` in a Modelfile has to be a plain number: the Node version also takes `0x10`.
 - `pull` with a name that is no Hugging Face repo is the Node version's: it looks for it in the hub.
-- `pull` uses the proxy in `HTTPS_PROXY`. `NODE_EXTRA_CA_CERTS` takes the place of the built-in list of certificates, where Node adds to
+- `pull`, and fetching the instructions of the Arcs, use the proxy in `HTTPS_PROXY`. `NODE_EXTRA_CA_CERTS` takes the place of the built-in list of certificates, where Node adds to
   it. When a connection fails, the words are the system's own. A redirect to an address without a `/` in front is refused, and on Windows
   so is a file name with a `\`.
 - Lines that are piped into the chat all at once each get an answer; the Node version only answers the first.
@@ -57,7 +55,7 @@ Read from the crates' own metadata on 2026-12-22. Before a download is published
   and stops it.
 - `rustyline` (MIT) is the line that you type in: arrow keys, and earlier lines with arrow up. `ctrlc` (MIT or Apache-2.0) lets
   Ctrl-C end a reply and not the chat.
-- `flate2` (MIT or Apache-2.0) unpacks the saved instructions of the Arcs.
+- `flate2` and `base64` (MIT or Apache-2.0) pack and unpack the saved instructions of the Arcs.
 - `ureq` (MIT or Apache-2.0) does https, with `rustls` (Apache-2.0, ISC or MIT). `ring` (Apache-2.0 and ISC) has the ciphers, and
   the checksums of downloads.
 - What those use is under MIT or Apache-2.0 (or a choice that includes one of them), except `foldhash`, which is Zlib, `rustls-webpki`

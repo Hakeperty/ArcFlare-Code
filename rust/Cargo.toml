@@ -6,6 +6,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+base64 = "0.23"
 ctrlc = "3.5.4"
 flate2 = "1.1.11"
 ring = "0.17"

@@ -84,7 +84,7 @@ fn fetch(want: &str, cache: &Path, spin: &ui::Spinner) -> Result<(String, Vec<Pa
     }
 
     let url = format!("{hub}/api/models/{repo}/revision/main?blobs=true");
-    let info = match net::json(&url, token)? {
+    let info = match net::json(&url, token, None)? {
         (200..=299, info) => info,
         (401 | 403, _) => return Err(format!("{repo} needs a Hugging Face login: accept its terms on huggingface.co and set HF_TOKEN")),
         (404, _) => return Err(format!("no such Hugging Face repo: {repo}")),

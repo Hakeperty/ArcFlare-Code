@@ -40,10 +40,10 @@ fn host(url: &str) -> &str { url.split("://").last().and_then(|u| u.split('/').n
 
 fn silent(url: &str) -> String { format!("no data from {} for {}s", host(url), QUIET.as_secs()) }
 
-fn get(url: &str, token: Option<&str>, range: Option<u64>) -> Result<ureq::http::Response<ureq::Body>, String> {
+fn get(url: &str, token: Option<&str>, range: Option<u64>, until: Option<Instant>) -> Result<ureq::http::Response<ureq::Body>, String> {
     let (mut url, mut token) = (url.to_string(), token);
     for _ in 0..=8 {
-        let answer = ask(&url, token, range)?;
+        let answer = ask(&url, token, range, until)?;
         let to = answer.headers().get("location").and_then(|l| l.to_str().ok()).filter(|_| [301, 302, 303, 307, 308].contains(&answer.status().as_u16()));
         let Some(to) = to else { return Ok(answer) };
         let (site, _) = split(&url);
@@ -58,8 +58,9 @@ fn get(url: &str, token: Option<&str>, range: Option<u64>) -> Result<ureq::http:
     Err("too many redirects".into())
 }
 
-fn ask(url: &str, token: Option<&str>, range: Option<u64>) -> Result<ureq::http::Response<ureq::Body>, String> {
-    let mut ask = agent().get(url);
+fn ask(url: &str, token: Option<&str>, range: Option<u64>, until: Option<Instant>) -> Result<ureq::http::Response<ureq::Body>, String> {
+    let left = until.map(|t| t.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)));
+    let mut ask = agent().get(url).config().timeout_global(left).build();
     if let Some(t) = token { ask = ask.header("Authorization", format!("Bearer {t}")); }
     if let Some(from) = range { ask = ask.header("Range", format!("bytes={from}-")); }
     ask.call().map_err(|e| match e {
@@ -73,9 +74,9 @@ fn stopped(url: &str, e: std::io::Error) -> String {
     if e.kind() == ErrorKind::TimedOut { silent(url) } else { format!("the connection to {} broke: {e}", host(url)) }
 }
 
-/// The answer's status, and the JSON in it (null when it is none).
-pub fn json(url: &str, token: Option<&str>) -> Result<(u16, Value), String> {
-    let answer = get(url, token, None)?;
+/// The answer's status, and the JSON in it (null when it is none). `within` is for all of it.
+pub fn json(url: &str, token: Option<&str>, within: Option<Duration>) -> Result<(u16, Value), String> {
+    let answer = get(url, token, None, within.map(|w| Instant::now() + w))?;
     let status = answer.status().as_u16();
     let mut body = Vec::new();
     answer.into_body().into_reader().read_to_end(&mut body).map_err(|e| stopped(url, e))?;
@@ -97,12 +98,12 @@ pub fn download(url: &str, dest: &Path, known: &Known, token: Option<&str>, prog
 
     let mut answer = None;
     if known.size == 0 || have != known.size {
-        let mut a = get(url, token, (have > 0).then_some(have))?;
+        let mut a = get(url, token, (have > 0).then_some(have), None)?;
         // The server cannot go on from here: from the start.
         if have > 0 && [200, 416].contains(&a.status().as_u16()) {
             fs::remove_file(&part).map_err(disk)?;
             have = 0;
-            a = get(url, token, None)?;
+            a = get(url, token, None, None)?;
         }
         if ![200, 206].contains(&a.status().as_u16()) { return Err(format!("download failed: {url} answered {}", a.status().as_u16())); }
         answer = Some(a);
