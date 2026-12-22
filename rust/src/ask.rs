@@ -1,27 +1,40 @@
 //! `arcflare run`, and with a question: one answer, then the program ends. As askOnce in bin/arcflare.js.
 
-use crate::{chat, engine, fail, home, http, load, models, serve, ui};
-use serde_json::{json, Value};
+use crate::{arcs, chat, engine, fail, http, load, models, serve, ui};
+use serde_json::{json, Map, Value};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::time::Duration;
 
-/// False when it is still the Node version's to do: ArcFlare's own models (Arcs), LM Studio's copy of llama.cpp,
-/// a chat before llama.cpp is installed (it offers to), and a name that no model here has.
+/// False when it is still the Node version's to do: remote control, LM Studio's copy of llama.cpp, a chat before llama.cpp is
+/// installed (it offers to), a name that no model here has, and an Arc whose instructions are to be fetched first or whose
+/// model is not here.
 pub fn run(cfg: &Value, args: &[String]) -> bool {
-    let [_, want, words @ ..] = args else { return false };
-    if want.starts_with('-') || words.first().is_some_and(|w| w.starts_with('-')) { return false; }
-    // An option anywhere, an Arc by name or as the standing choice, or one of the user's own.
-    if args.iter().any(|a| ["--arc", "--no-arc", "--rc"].contains(&a.as_str())) || cfg["arc"].as_str().is_some_and(|a| !a.is_empty())
-        || want.to_lowercase().starts_with("arc") || own_arc(want) { return false; }
+    if args.iter().any(|a| a == "--rc") { return false; }
+    let mut args = args.to_vec();
+    let arc = match arcs::asked(cfg, &mut args) {
+        arcs::Asked::Node => return false,
+        arcs::Asked::No => None,
+        arcs::Asked::Yes(arc, by_name) => Some((arc, by_name)),
+    };
+    let (want, words) = match &args[..] { [_, want, words @ ..] => (Some(want), words), _ => (None, &[][..]) };
+    if want.is_some_and(|w| w.starts_with('-')) || words.first().is_some_and(|w| w.starts_with('-')) { return false; }
     let port = engine::port(cfg);
     let all = models::discover();
-    let Some(model) = models::find(&all, want) else { return false };
+    let model = match (&arc, want) {
+        (Some((arc, by_name)), want) if *by_name || want.is_none() => arc.model(cfg, &all),
+        (_, Some(want)) => models::find(&all, want),
+        _ => None,
+    };
+    let Some(model) = model else { return false };
+    let arc = arc.map(|(arc, _)| arc);
+    let system = arc.as_ref().and_then(arcs::Arc::instructions).map(|text| json!({ "role": "system", "content": text }));
+    let sampling = arc.as_ref().map(|a| a.sampling(model)).unwrap_or_default();
     // Node says which engine a Strata or Basalt file needs.
     if model.file.extension().is_some_and(|e| e.eq_ignore_ascii_case("basalt") || e.eq_ignore_ascii_case("strata")) { return false; }
     let Ok(server) = serve::find_server(cfg) else { return false };
     if words.is_empty() {
         let Some(exe) = server else { return false };
-        chat::chat(cfg, &exe, model);
+        chat::chat(cfg, &exe, model, arc.map(|a| a.name), system, sampling);
         return true;
     }
 
@@ -38,7 +51,8 @@ pub fn run(cfg: &Value, args: &[String]) -> bool {
             fail(&format!("could not load {}: {}", model.display_name(), down.why))
         }).0
     });
-    let body = json!({ "model": id, "messages": [{ "role": "user", "content": question }], "stream": true }).to_string();
+    let messages: Vec<Value> = system.into_iter().chain([json!({ "role": "user", "content": question })]).collect();
+    let body = request(&id, &messages, &sampling);
     let mut answer = String::new();
     match stream(port, &body, &mut answer, || note("thinking")) {
         Ok(()) if !answer.trim().is_empty() => say("\n"),
@@ -48,10 +62,10 @@ pub fn run(cfg: &Value, args: &[String]) -> bool {
     true
 }
 
-/// Is this a model the user made with `arcflare create`?
-fn own_arc(want: &str) -> bool {
-    let file = format!("{}.modelfile", want.trim().to_lowercase());
-    std::fs::read_dir(home().join("arcs")).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().to_lowercase() == file)
+pub fn request(id: &str, messages: &[Value], sampling: &Map<String, Value>) -> String {
+    let mut body = json!({ "model": id, "messages": messages, "stream": true });
+    for (k, v) in sampling { body[k] = v.clone(); }
+    body.to_string()
 }
 
 /// For the person at the terminal; never part of the answer.

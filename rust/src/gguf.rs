@@ -44,7 +44,7 @@ fn fixed_size(kind: u32) -> Option<u64> {
 }
 
 /// JSON writes a whole number without ".0", as JavaScript does.
-fn number(n: f64) -> Value {
+pub fn number(n: f64) -> Value {
     if n.fract() == 0.0 && n.abs() < 9e15 { json!(n as i64) } else { json!(n) }
 }
 

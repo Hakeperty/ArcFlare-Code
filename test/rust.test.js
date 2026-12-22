@@ -409,6 +409,91 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,0)[1]))`;
   await same(["run", "no-such-model", "--rc"]);
 });
 
+test("an Arc runs on the same model with the same instructions and settings", { ...needsFake, timeout: 300000 }, async () => {
+  const arcs = require("../lib/arcs");
+  const hub = "http://127.0.0.1:9", DAT = path.join(af, "arcs.dat"), folder = ".arcflare/models/arcs";
+  const sent = (list, age = 0) => put(".arcflare/arcs.dat", arcs.encode({ fetchedAt: new Date(Date.now() - age).toISOString(), url: hub, arcs: list }));
+  sent([]);
+  fs.rmSync(path.join(af, "arcs"), { recursive: true, force: true }); // another test's
+  const files = [];
+  const model = (name, meta = {}) => files.push(put(`${folder}/${name}.gguf`, gguf({ "general.architecture": S("x"), ...meta })));
+  const list = arcs.all({ customDir: "/none" });
+  for (const a of list) model(a.bases[0].ref.split("/")[1].replace(/-GGUF(:.*)?$/, "") + "-Q4_K_M");
+  model("Mine-7B-Q8_0", { "general.sampling.temp": F(0.3), "general.sampling.top_k": F(20) });
+  let asked;
+  const srv = http.createServer((req, res) => {
+    if (req.url === "/health") return res.end('{"status":"ok"}');
+    if (req.url === "/v1/models") return res.end(JSON.stringify({ data: files.map((f) => ({ id: path.basename(f), status: { args: ["--model", f] } })) }));
+    let body = "";
+    req.on("data", (d) => { body += d; }).on("end", () => { asked.push(JSON.parse(body)); res.end('data: {"choices":[{"delta":{"content":"ok"}}]}\n\n'); });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const cfg = (extra) => put(".arcflare/config.json", JSON.stringify({ port: srv.address().port, hub: hub + "/", ...extra }));
+  const both = async (...args) => { asked = []; await same(["run", ...args]); assert.strictEqual(asked.length, 2, args.join(" ")); assert.deepStrictEqual(asked[1], asked[0], args.join(" ")); return asked[1]; };
+  try {
+    cfg();
+    for (const a of list) assert.match((await both(a.id, "q")).messages[0].content, new RegExp(`you are ${a.name}, ArcFlare's`));
+    // Without Node.js: it is really the Rust version that answers.
+    asked = [];
+    assert.strictEqual((await run(RUST, ["run", "arc-code", "q"], { PATH: "/nonexistent" })).out, "ok\n");
+
+    const put1 = await both("--arc", "Arc Code", "mine-7b", "q");
+    assert.deepStrictEqual([put1.model, put1.temperature, put1.top_k, put1.top_p], ["Mine-7B-Q8_0.gguf", 0.3, 20, 0.9]);
+    cfg({ arc: "arc-think" });
+    assert.match((await both("mine", "q")).messages[0].content, /you are Arc Think/);
+    assert.strictEqual((await both("mine", "q", "--no-arc")).messages.length, 1);
+    cfg();
+
+    // What the site changed, and an Arc that only the site has.
+    sent([{ id: "arc-code", name: "Arc Code Two", prompt: " Better. ", sampling: { temperature: 0.25, min_p: 0 }, bases: [{ slug: "m", ref: "me/Mine-7B-GGUF:Q8_0", gb: 5, license: "MIT" }] },
+      { id: "arc-new", name: "Arc New", side: "standard", prompt: "New.", bases: [{ slug: "m", ref: "me/Mine-7B-GGUF", gb: 5, license: "MIT" }] }, { id: "arc-half", name: "Arc Half" }]);
+    assert.match((await both("ARC-CODE", "q")).messages[0].content, /^Better\.\n\nThis is a plain/);
+    assert.match((await both("arc-new", "q")).messages[0].content, /^New\./);
+    assert.match((await same(["run", "arc-half", "q"])).err, /no Arc named/);
+
+    // The user's own.
+    put(".arcflare/arcs/Odd.Modelfile", '\uFEFF# arcflare: name Odd One\r\n#no comment for us\r\nfrom mine-7b\r\nPARAMETER stop "a\\nb"\r\nPARAMETER stop end\r\nparameter num_predict 50\r\n' +
+      'PARAMETER mirostat 2\r\nPARAMETER temperature 0.9\r\nPARAMETER seed 7\r\nMESSAGE user """x\r\ny"""\r\nTEMPLATE """{{ a }}\r\nFROM b"""\r\nLICENSE MIT\r\nSYSTEM """\r\nYou "are"\r\n  odd.\r\n"""\r\n');
+    const odd = await both("odd", "q");
+    assert.deepStrictEqual([odd.messages[0].content, odd.stop, odd.max_tokens, odd.seed, odd.temperature], ['You "are"\n  odd.', ["a\nb", "end"], 50, 7, 0.3]);
+    put(".arcflare/arcs/one.modelfile", 'FROM me/Mine-7B-GGUF:Q8_0\nSYSTEM "One \\"line\\"."\n');
+    assert.strictEqual((await both("one", "q")).messages[0].content, 'One "line".');
+    put(".arcflare/arcs/plain.Modelfile", "FROM mine\n");
+    assert.strictEqual((await both("plain", "q")).messages.length, 1);
+    for (const [name, text] of [["bad1", "FROM mine\nWHAT x"], ["bad2", "SYSTEM x"], ["bad3", "FROM mine\nPARAMETER top_k 1.5"], ["bad4", 'FROM mine\nSYSTEM """x'], ["bad5", "FROM a\nFROM b"],
+      ["bad6", "FROM mine\n# arcflare: base x y 3GB"]]) {
+      put(`.arcflare/arcs/${name}.Modelfile`, text);
+      assert.match((await same(["run", name, "q"])).err, /no model matching/, name);
+    }
+    put(".arcflare/arcs/away.Modelfile", "FROM not-here\n");
+    assert.match((await same(["run", "away", "q"])).out, /not on this machine/);
+
+    // An old copy: the Node version asks the site, and goes on with what it has when there is no answer.
+    sent([], 7 * 3600000);
+    await both("arc-code", "q");
+    sent([]);
+  } finally { srv.closeAllConnections(); srv.close(); }
+
+  // The chat: the instructions stay at /clear, and are not saved.
+  const exe = put(`bin/llama-server${path.extname(RUST)}`, fs.readFileSync(FAKE));
+  fs.chmodSync(exe, 0o755);
+  put(".arcflare/config.json", JSON.stringify({ port: await freePort(), llamaServer: exe, hub }));
+  const saved = path.join(home, "arc.md"), ASKED = path.join(af, "asked"), kept = [], got = [];
+  const reset = () => { for (const [f, to] of [[saved, kept], [ASKED, got]]) { if (fs.existsSync(f)) to.push(fs.readFileSync(f, "utf8")); fs.rmSync(f, { force: true }); } };
+  fs.rmSync(ASKED, { force: true }); // another test's
+  const { out } = await chatBoth(["run", "arc-code"], ["/save", "one", "/save arc.md", "/clear", "two", "/bye"], reset);
+  reset();
+  assert.match(out, /Arc Code on fake @ .*\n\n {2}chatting with Arc Code/);
+  assert.match(out, /nothing to save yet/);
+  assert.match(kept[1], /^## You\n\none\n\n## Arc Code\n/);
+  assert.strictEqual(kept[1], kept[0]);
+  assert.strictEqual(got[1], got[0]);
+  assert.deepStrictEqual(JSON.parse(got[1].trim().split("\n").pop()).messages.map((m) => m.role), ["system", "user"]);
+  await run(RUST, ["stop"]);
+  fs.rmSync(path.join(home, folder), { recursive: true });
+  fs.rmSync(DAT);
+});
+
 test("run loads a model with the same settings, and gives up the same things until it fits", { ...needsFake, timeout: 1200000 }, async () => {
   const GB = 1024;
   const meta = (extra) => gguf({ "general.architecture": S("q"), "q.context_length": N(262144), "q.block_count": N(48), "q.embedding_length": N(2048),

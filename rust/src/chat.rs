@@ -4,7 +4,7 @@ use crate::http::{Answer, ANSWER};
 use crate::models::{self, Model};
 use crate::{ask, engine, fail, load, serve, ui};
 use rustyline::{error::ReadlineError, DefaultEditor};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::fs;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
@@ -12,11 +12,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const HELP: &str = "  /clear start over · /save [file.md] keep this chat · Ctrl-C stop a reply\n  /rc remote control · /update · /report · /bye";
 
-pub fn chat(cfg: &Value, exe: &Path, model: &Model) {
+/// `arc` is the name of the Arc that the model runs as; its instructions (`system`) stay first and are never shown.
+pub fn chat(cfg: &Value, exe: &Path, model: &Model, arc: Option<String>, system: Option<Value>, sampling: Map<String, Value>) {
     let port = engine::port(cfg);
     let (id, ctx) = prepare(cfg, exe, model);
-    println!("  {} {} @ {} ctx\n", ui::green(ui::sym().ok), ui::accent(&id), ui::tokens(ctx as f64));
-    println!("  {} {} {}\n", ui::dim("chatting with"), ui::accent(&id), ui::dim("— /help for commands · /bye to exit"));
+    let on = arc.as_ref().map_or(String::new(), |name| format!("{} {} ", ui::accent(name), ui::dim("on")));
+    println!("  {} {on}{} @ {} ctx\n", ui::green(ui::sym().ok), ui::accent(&id), ui::tokens(ctx as f64));
+    let label = arc.unwrap_or_else(|| id.clone());
+    println!("  {} {} {}\n", ui::dim("chatting with"), ui::accent(&label), ui::dim("— /help for commands · /bye to exit"));
 
     let mut editor = (std::io::stdin().is_terminal() && std::io::stdout().is_terminal())
         .then(|| DefaultEditor::new().unwrap_or_else(|e| fail(&format!("could not read from this terminal: {e}"))));
@@ -34,7 +37,8 @@ pub fn chat(cfg: &Value, exe: &Path, model: &Model) {
         });
     }
 
-    let mut history: Vec<Value> = Vec::new();
+    let mut history: Vec<Value> = system.into_iter().collect();
+    let kept = history.len();
     while let Some(line) = next_line(&mut editor) {
         let line = line.trim();
         let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -42,11 +46,11 @@ pub fn chat(cfg: &Value, exe: &Path, model: &Model) {
             "" => continue,
             "/bye" | "/exit" | "/quit" if rest.is_empty() => break,
             "/help" if rest.is_empty() => println!("{}", ui::dim(HELP)),
-            "/clear" if rest.is_empty() => { history.clear(); println!("{}", ui::dim("  the model has forgotten this chat")); }
-            "/save" => save(&history, &id, rest.trim()),
+            "/clear" if rest.is_empty() => { history.truncate(kept); println!("{}", ui::dim("  the model has forgotten this chat")); }
+            "/save" => save(&history[kept..], &label, rest.trim()),
             "/rc" => println!("{}", ui::dim(&format!("  this chat cannot do that yet: arcflare run {} --rc", model.id))),
             "/update" | "/report" => println!("{}", ui::dim(&format!("  this chat cannot do that yet: arcflare {}", &command[1..]))),
-            _ => reply(port, &id, &mut history, line),
+            _ => reply(port, &id, &mut history, line, &sampling),
         }
     }
 }
@@ -105,10 +109,10 @@ fn next_line(editor: &mut Option<DefaultEditor>) -> Option<String> {
     }
 }
 
-fn reply(port: u16, id: &str, history: &mut Vec<Value>, line: &str) {
+fn reply(port: u16, id: &str, history: &mut Vec<Value>, line: &str, sampling: &Map<String, Value>) {
     history.push(json!({ "role": "user", "content": line }));
     println!();
-    let body = json!({ "model": id, "messages": history, "stream": true }).to_string();
+    let body = ask::request(id, history, sampling);
     let mut text = String::new();
     *ANSWER.lock().unwrap() = Answer::Awaited;
     let end = ask::stream(port, &body, &mut text, || println!("{}", ui::dim("  thinking")));
