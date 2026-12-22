@@ -804,6 +804,12 @@ test("a chat reply can be stopped and keeps what had arrived, and says when the 
   } finally { srv.closeAllConnections(); srv.close(); }
 });
 
+test("a saved chat has the questions and answers, never the Arc's instructions", () => {
+  const md = cli.chatMarkdown([{ role: "system", content: "secret" }, { role: "user", content: "hi" }, { role: "assistant", content: "hello\n" }], "Arc Code");
+  assert.strictEqual(md, "## You\n\nhi\n\n## Arc Code\n\nhello\n");
+  assert.strictEqual(cli.chatMarkdown([{ role: "system", content: "secret" }], "x"), "");
+});
+
 test("arcflare run <model> \"question\" prints only the answer, and reads piped text", async () => {
   const http = require("http");
   const home = tmpdir("ask");

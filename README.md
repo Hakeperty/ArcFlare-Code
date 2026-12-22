@@ -111,7 +111,7 @@ arcflare doctor
 | `arcflare` | The menu: harness → model → context |
 | `arcflare ls` | List discovered GGUF models |
 | `arcflare pull <repo>[:Q]` | Download a GGUF from Hugging Face (resumable, checksummed; no llama.cpp needed) |
-| `arcflare run <model>` | Start the server and chat |
+| `arcflare run <model>` | Start the server and chat. `/clear` starts over, `/save` keeps the chat as Markdown, Ctrl-C stops a reply |
 | `arcflare run <model> "question"` | One answer, then exit. Reads piped text too: `git diff \| arcflare run <model> "review this"` |
 | `arcflare agent [model]` | Coding agent: tools, MCP, skills |
 | `arcflare agent --continue` / `--resume [id]` | Pick up the latest saved session, or choose one |

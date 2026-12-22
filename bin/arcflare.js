@@ -506,13 +506,16 @@ async function repl(port, modelId, opts = {}) {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   // An Arc's instructions go first and stay there; they are never printed.
   const history = opts.system ? [{ role: "system", content: opts.system }] : [];
-  console.log(`  ${c.dim("chatting with")} ${c.accent(opts.label || modelId)} ${c.dim("— /rc remote control · /bye to exit")}\n`);
+  console.log(`  ${c.dim("chatting with")} ${c.accent(opts.label || modelId)} ${c.dim("— /help for commands · /bye to exit")}\n`);
   updateBanner(loadConfig());
   // stdin can end under us — piped input running out, or Ctrl-D. readline
   // then never answers the question, and asking again throws
   // ERR_USE_AFTER_CLOSE. InputMux treats a close as an answer of null, and
   // also lets a browser connected with /rc type into the same conversation.
   const input = new rc.InputMux(rl, `${c.accent("❯")} `);
+  // Ctrl-C stops the reply being written; at the prompt it leaves the chat.
+  let reply = null;
+  rl.on("SIGINT", () => (reply ? reply.abort() : rl.close()));
   const info = () => ({ kind: "chat", model: opts.label || modelId, host: os.hostname(), cwd: process.cwd(), version: VERSION });
   let remote = opts.rc ? await rc.command("/rc", null, { cfg: loadConfig(), info: info() }) : null;
   for (;;) {
@@ -528,7 +531,16 @@ async function repl(port, modelId, opts = {}) {
       }
       if (line === "/update" || line.startsWith("/update ")) { await slashUpdate(line); continue; }
       if (line === "/report" || line.startsWith("/report ")) { await slashReport(line); continue; }
-      if (line === "/help") { console.log(c.dim("  /rc remote control · /update · /report · /bye")); continue; }
+      if (line === "/help") { console.log(c.dim("  /clear start over · /save [file.md] keep this chat · Ctrl-C stop a reply\n  /rc remote control · /update · /report · /bye")); continue; }
+      if (line === "/clear") { history.length = opts.system ? 1 : 0; console.log(c.dim("  the model has forgotten this chat")); continue; }
+      if (line === "/save" || line.startsWith("/save ")) {
+        const file = path.resolve(line.slice(5).trim() || `arcflare-chat-${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.md`);
+        const text = chatMarkdown(history, opts.label || modelId);
+        if (!text) { console.log(c.dim("  nothing to save yet")); continue; }
+        try { fs.writeFileSync(file, text, { flag: "wx" }); console.log(`  ${c.green(ui.sym.ok)} saved to ${file}`); }
+        catch (e) { console.log(c.red(`  not saved: ${e.code === "EEXIST" ? `${file} already exists` : e.message}`)); }
+        continue;
+      }
     } else {
       console.log(`\n  ${c.accent("⇄")} ${c.dim("remote:")} ${line}`);
     }
@@ -537,19 +549,20 @@ async function repl(port, modelId, opts = {}) {
     history.push({ role: "user", content: line });
     process.stdout.write("\n");
     let out = "";
+    reply = new AbortController();
     try {
       out = await chatOnce(port, modelId, history, (p) => {
         process.stdout.write(p);
         if (live) live.emit({ type: "delta", kind: "content", text: p });
-      }, opts.sampling || null);
+      }, opts.sampling || null, { signal: reply.signal, onThink: () => console.log(c.dim("  thinking")) });
     } catch (e) {
       console.log(c.red("  request failed: " + e.message));
       if (live) live.emit({ type: "error", text: "request failed: " + e.message });
       if (live) live.emit({ type: "turn_end" });
       history.pop();
       continue;
-    }
-    history.push({ role: "assistant", content: out });
+    } finally { reply = null; }
+    if (out) history.push({ role: "assistant", content: out }); else history.pop();
     if (live) live.emit({ type: "turn_end" });
     process.stdout.write("\n\n");
   }
@@ -3004,4 +3017,4 @@ if (require.main === module) {
   main().catch((e) => die(e && e.stack ? e.stack : String(e)));
 }
 
-module.exports = { pickModel, ubatchFor, chatOnce, DEFAULT_UBATCH, MIN_UBATCH };
+module.exports = { pickModel, ubatchFor, chatOnce, chatMarkdown, DEFAULT_UBATCH, MIN_UBATCH };
