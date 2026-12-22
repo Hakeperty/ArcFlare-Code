@@ -27,13 +27,14 @@ const {
   CONFIG, PRESET, DEFAULT_PORT, MEMORY_PROFILES, DEFAULT_PROFILE,
   DEFAULT_UBATCH, MIN_UBATCH, UBATCH_SIZES, ubatchFor, loadConfig, saveConfig,
   deviceMemory, freeDeviceBytes, planningBudget, servedIdFor, presetIdFor,
-  writePresetFor, warmup, usesLmStudio, portFor,
+  writePresetFor, warmup, usesLmStudio, packKind, portFor,
 } = serve;
 const lmstudio = require("../lib/lmstudio");
+const packEngine = require("../lib/pack-engine");
 
 /** What the running engine is called, for messages. */
 function engineName(cfg) {
-  return usesLmStudio(cfg) ? "LM Studio" : "llama-server";
+  return usesLmStudio(cfg) ? "LM Studio" : packKind(cfg) ? packEngine.ENGINES[packKind(cfg)].name : "llama-server";
 }
 
 
@@ -821,6 +822,7 @@ const HELP_GROUPS = [
     ["arcflare set-engine", "<path>", "remember where llama-server lives"],
     ["arcflare engine lmstudio", "", "run models in LM Studio (llamacpp: back)"],
     ["arcflare engine runtime", "", "pick LM Studio's runtime, e.g. Vulkan"],
+    ["arcflare engine strata", "", "run models in Strata (or: basalt)"],
   ]],
   ["maintain", [
     ["arcflare doctor", "", "check engine, GPU and harnesses"],
@@ -2260,7 +2262,7 @@ async function main() {
       const port = cfg.port || DEFAULT_PORT;
       const st = await engine.status(port);
       if (!st.running) { console.log(`  ${c.dim("not running")}`); return; }
-      console.log(`  ${c.green("●")} llama-server on ${c.accent("127.0.0.1:" + port)}` +
+      console.log(`  ${c.green("●")} ${engineName(cfg)} on ${c.accent("127.0.0.1:" + port)}` +
         (st.pid ? c.dim(`  pid ${st.pid}`) : ""));
       const served = await engine.listServed(port);
       for (const s of served) console.log(`    ${c.dim(ui.sym.dot)} ${s}`);
@@ -2847,11 +2849,13 @@ async function main() {
       const lmsUp = lms ? await lmstudio.health(portFor({ ...cfg, engine: "lmstudio" })) : false;
       const lmsRt = lms && usesLmStudio(cfg) ? lmstudio.runtime(cfg) : null;
       block("engine", [
-        [true, "engine", usesLmStudio(cfg) ? `LM Studio ${c.dim("· arcflare engine llamacpp to switch")}`
+        [true, "engine", usesLmStudio(cfg) || packKind(cfg) ? `${engineName(cfg)} ${c.dim("· arcflare engine llamacpp to switch")}`
           : `llama.cpp ${c.dim("· arcflare engine lmstudio to switch")}`],
         [usesLmStudio(cfg) ? !!lms : (lms ? true : null), "LM Studio",
           c.dim(lms ? lms + (lmsUp ? " · server up" : "") + (lmsRt ? " · " + lmsRt : "") : "not found")],
-        [usesLmStudio(cfg) ? (exe ? true : null) : !!exe, "llama-server", c.dim(exe || "not installed: arcflare engine install")],
+        ...Object.keys(packEngine.ENGINES).map((k) => [k, packEngine.find(k, cfg)]).filter(([k, at]) => at || k === packKind(cfg))
+          .map(([k, at]) => [!!at, packEngine.ENGINES[k].name, c.dim(at || "not found")]),
+        [usesLmStudio(cfg) || packKind(cfg) ? (exe ? true : null) : !!exe, "llama-server", c.dim(exe || "not installed: arcflare engine install")],
         ...surveyed.map((b) => [
           b.ok ? true : null,
           `backend ${b.kind}`,
@@ -2934,11 +2938,27 @@ async function main() {
         }
         return;
       }
+      if (packEngine.ENGINES[argv[1]]) {
+        const kind = argv[1], e = packEngine.ENGINES[kind], i = argv.indexOf("--path");
+        const set = i >= 0 ? path.resolve(argv[i + 1] || die(`usage: arcflare engine ${kind} --path <path>`)) : cfg[e.setting];
+        const exe = packEngine.find(kind, { [e.setting]: set });
+        if (i >= 0 && !exe) die(`no ${kind} at ${set}`);
+        if (usesLmStudio(cfg)) lmstudio.stop(cfg);
+        else engine.stop();
+        saveConfig({ ...cfg, engine: kind, [e.setting]: set });
+        console.log(`  ${c.green(ui.sym.ok)} engine set to ${c.accent(e.name)} ${c.dim(exe || "")}`);
+        console.log(`  ${c.dim(`It runs ${e.takes} files, on ${e.needs}.`)}`);
+        if (kind === "strata") console.log(`  ${c.dim("A first start can download Strata's own files for your card and the model.")}`);
+        if (!exe) console.log(`  ${c.red(ui.sym.fail)} ${c.dim(`${kind} not found. Install it from ${e.url}, or say where it is: arcflare engine ${kind} --path <path>`)}`);
+        console.log(`  ${c.dim("back to llama.cpp:")} ${c.accent("arcflare engine llamacpp")}`);
+        return;
+      }
       if (argv[1] === "lmruntime") {
         // LM Studio's llama.cpp build under ArcFlare's own router, following LM Studio's selected runtime.
         const exe = lmstudio.runtimeServer();
         if (!exe) die("LM Studio's runtime was not found. Install LM Studio, open it once, and pick a runtime in it");
         if (usesLmStudio(cfg)) lmstudio.stop(cfg);
+        if (packKind(cfg)) engine.stop();
         saveConfig({ ...cfg, engine: undefined, llamaServer: engine.LMSTUDIO_RUNTIME, backend: undefined });
         console.log(`  ${c.green(ui.sym.ok)} engine set to ${c.accent("LM Studio's llama.cpp")} ${c.dim(exe)}`);
         console.log(`  ${c.dim("It follows the runtime LM Studio has selected. It cannot download from Hugging Face; use")} ${c.accent("arcflare pull")}`);
@@ -2946,6 +2966,7 @@ async function main() {
       }
       if (argv[1] === "llamacpp" || argv[1] === "llama.cpp" || argv[1] === "llama-server") {
         if (usesLmStudio(cfg)) lmstudio.stop(cfg);
+        if (packKind(cfg)) engine.stop();
         saveConfig({ ...cfg, engine: undefined,
           llamaServer: cfg.llamaServer === engine.LMSTUDIO_RUNTIME ? undefined : cfg.llamaServer });
         console.log(`  ${c.green(ui.sym.ok)} engine set to ${c.accent("llama.cpp")} ${c.dim("(ArcFlare's own llama-server)")}`);
@@ -2970,12 +2991,19 @@ async function main() {
         console.log(c.dim("  arcflare engine llamacpp   switch back to ArcFlare's own llama-server"));
         return;
       }
+      if (packKind(cfg)) {
+        const at = packEngine.find(packKind(cfg), cfg);
+        console.log(`  ${at ? c.green(ui.sym.ok) : c.red(ui.sym.fail)} engine ${c.accent(engineName(cfg))} ${c.dim(at || "not found")}`);
+        console.log(c.dim("  arcflare engine llamacpp   switch back to ArcFlare's own llama-server"));
+        return;
+      }
       const exe = engine.findServer(cfg.llamaServer, cfg.backend);
       if (exe) console.log(`  ${c.green(ui.sym.ok)} llama-server ${c.dim(exe)}`);
       else console.log(`  ${c.red(ui.sym.fail)} llama.cpp isn't installed: ${c.accent("arcflare engine install")}`);
       console.log(c.dim("  arcflare engine install [--vulkan|--cuda|--cpu|--rocm]   download llama.cpp for this machine"));
       console.log(c.dim("  arcflare engine lmstudio [--lms <path>] [--port N]     run models in LM Studio instead"));
       console.log(c.dim("  arcflare engine lmruntime                              use LM Studio's llama.cpp build with ArcFlare"));
+      console.log(c.dim("  arcflare engine strata|basalt [--path <path>]          run models in Strata or Basalt instead"));
       return;
     }
 

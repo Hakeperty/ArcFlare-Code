@@ -9,6 +9,8 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+const EXTS: [&str; 3] = [".gguf", ".basalt", ".strata"];
+
 pub struct Model {
     pub id: String, pub file: PathBuf, name: String, pub size: u64, mtime: f64, pub meta: Value,
     /// Its eyes, and a small model that guesses ahead for it.
@@ -79,7 +81,7 @@ fn walk(dir: &Path, depth: u32, hits: &mut Vec<PathBuf>) {
         let Ok(st) = fs::metadata(&path) else { continue };
         if st.is_dir() {
             if depth > 0 && !["blobs", ".git", "node_modules"].contains(&name.as_str()) { walk(&path, depth - 1, hits); }
-        } else if st.is_file() && name.to_lowercase().ends_with(".gguf") {
+        } else if st.is_file() && EXTS.iter().any(|e| name.to_lowercase().ends_with(e)) {
             hits.push(path);
         }
     }
@@ -87,7 +89,7 @@ fn walk(dir: &Path, depth: u32, hits: &mut Vec<PathBuf>) {
 
 /// "Model-00002-of-00005.gguf" -> ("Model", 2, "00005")
 fn shard(name: &str) -> Option<(&str, u32, &str)> {
-    let stem = strip_gguf(name);
+    let stem = strip_ext(name);
     let at = stem.len().checked_sub(15)?;
     if stem.len() == name.len() || !stem.is_char_boundary(at) { return None; }
     let (base, tail) = stem.split_at(at);
@@ -97,9 +99,13 @@ fn shard(name: &str) -> Option<(&str, u32, &str)> {
     Some((base, n.parse().ok()?, total))
 }
 
-fn strip_gguf(name: &str) -> &str {
-    let at = name.len().wrapping_sub(5);
-    if name.get(at..).is_some_and(|e| e.eq_ignore_ascii_case(".gguf")) { &name[..at] } else { name }
+/// The name without the ending of a model file, of llama.cpp, Basalt or Strata.
+fn strip_ext(name: &str) -> &str {
+    for ext in EXTS {
+        let at = name.len().wrapping_sub(ext.len());
+        if name.get(at..).is_some_and(|e| e.eq_ignore_ascii_case(ext)) { return &name[..at]; }
+    }
+    name
 }
 
 fn is_auxiliary(name: &str) -> bool {
@@ -125,7 +131,7 @@ fn is_quant(s: &str) -> bool {
 
 /// A short, stable name for a model file: "Qwen3-8B-Q4_K_M.gguf" -> "qwen3-8b:q4_k_m"
 fn id_for(name: &str) -> String {
-    let base = shard(name).map_or_else(|| strip_gguf(name), |(base, ..)| base).to_lowercase();
+    let base = shard(name).map_or_else(|| strip_ext(name), |(base, ..)| base).to_lowercase();
     match base.match_indices('-').find(|&(i, _)| is_quant(&base[i + 1..])) {
         Some((i, _)) => format!("{}:{}", &base[..i], &base[i + 1..]),
         None => base,
@@ -310,6 +316,7 @@ mod tests {
             ("a-BF16.gguf", "a:bf16"),
             ("a-f16-it.gguf", "a-f16-it"),
             ("plain.gguf", "plain"),
+            ("Qwen4-35B-A3B-NVFP4.basalt", "qwen4-35b-a3b-nvfp4"),
         ] { assert_eq!(id_for(name), id, "{name}"); }
         assert_eq!(shard("é-00001-of-00002.gguf"), Some(("é", 1, "00002")));
         assert_eq!(shard("ééééééééé.gguf"), None);

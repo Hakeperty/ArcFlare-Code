@@ -16,6 +16,8 @@ pub fn ask(cfg: &Value, args: &[String]) -> bool {
     let port = engine::port(cfg);
     let all = models::discover();
     let Some(model) = models::find(&all, want) else { return false };
+    // Node says which engine a Strata or Basalt file needs.
+    if model.file.extension().is_some_and(|e| e.eq_ignore_ascii_case("basalt") || e.eq_ignore_ascii_case("strata")) { return false; }
     let Ok(server) = serve::find_server(cfg) else { return false };
 
     let mut question = words.join(" ");

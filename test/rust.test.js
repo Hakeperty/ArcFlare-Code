@@ -371,6 +371,9 @@ test("run loads a model with the same settings, and gives up the same things unt
   assert.strictEqual(less.asked.out, "c=65536 ub=512 gpu=99\n");
   const cpu = await both({ free: 500, limit: "1 1" });
   assert.strictEqual(cpu.asked.out, "c=8192 ub=512 gpu=auto\n");
+
+  put(".arcflare/models/Other-9B.basalt", "x"); // another engine's file is not given to llama-server
+  assert.match((await same(["run", "other-9b", "q"])).err, /needs another engine: arcflare engine basalt/);
 }, 90000);
 
 test("every other command, and LM Studio, goes to the Node version", { skip }, async () => {
@@ -378,6 +381,8 @@ test("every other command, and LM Studio, goes to the Node version", { skip }, a
   assert.strictEqual((await same(["run", "no such model", "a \"quoted\" question"])).code, 1);
   put(".arcflare/config.json", JSON.stringify({ engine: "lmstudio", lmstudioPort: 9 }));
   assert.match((await same(["ps"])).out, /LM Studio/);
+  put(".arcflare/config.json", JSON.stringify({ engine: "strata", port: 9 }));
+  assert.match((await same(["serve"])).err, /Strata starts together with a model/);
   if (process.platform !== "win32") {
     const r = await run(RUST, ["--version"], { PATH: "/nonexistent" });
     assert.strictEqual(r.code, 1);

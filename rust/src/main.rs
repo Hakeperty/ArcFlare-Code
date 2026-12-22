@@ -19,14 +19,14 @@ use std::process::Command;
 fn main() {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     let cfg = read_json(&home().join("config.json"));
-    // LM Studio as the engine is still the Node version's.
-    let lmstudio = cfg["engine"] == "lmstudio";
+    // With LM Studio, Strata or Basalt as the engine these are still the Node version's.
+    let other = ["lmstudio", "strata", "basalt"].iter().any(|e| cfg["engine"] == *e);
     match args.first().map(String::as_str) {
         Some("ls" | "list" | "models") => print(&models::list(&models::discover())),
-        Some("ps" | "status") if !lmstudio => print(&engine::status(engine::port(&cfg))),
-        Some("stop") if !lmstudio => print(engine::stop_message().as_str()),
-        Some("run") if !lmstudio => if !ask::ask(&cfg, &args) { node() },
-        Some("serve") if !lmstudio => match serve::serve(&cfg, &args) {
+        Some("ps" | "status") if !other => print(&engine::status(engine::port(&cfg))),
+        Some("stop") if !other => print(engine::stop_message().as_str()),
+        Some("run") if !other => if !ask::ask(&cfg, &args) { node() },
+        Some("serve") if !other => match serve::serve(&cfg, &args) {
             Some(text) => print(&text),
             None => node(),
         },
