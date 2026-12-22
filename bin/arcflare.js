@@ -487,8 +487,9 @@ async function askOnce(cfg, m, question, { system, sampling }) {
   if (!id) {
     note(`loading ${displayName(m)}`);
     const { best } = contextChoices(m, await planningBudget(cfg));
-    const r = await serve.prepareModel(cfg, m, best.ctx, best.cacheType).catch((e) => die(
-      e.code === "NO_ENGINE" ? "llama.cpp isn't installed: run arcflare engine install" : e.message));
+    const r = await serve.prepareModel(cfg, m, best.ctx, best.cacheType).catch((e) => ({ failed: true, error: e.message, log: e.log, code: e.code }));
+    if (r.code === "NO_ENGINE") die("llama.cpp isn't installed: run arcflare engine install");
+    if (r.log) process.stderr.write(r.log + "\n");
     if (r.failed) die(`could not load ${displayName(m)}: ${r.error}`);
     ({ port, servedId: id } = r);
   }
@@ -2287,7 +2288,11 @@ async function main() {
     case "run": {
       const all = models.discover({ meta: true });
       const got = await arcFor(cfg, argv);
-      const [want, ...words] = argv.slice(1).filter((x) => !x.startsWith("-"));
+      const at = argv.findIndex((x, i) => i > 0 && !x.startsWith("-"));
+      const want = at > 0 ? argv[at] : undefined;
+      // A question comes straight after the model. After an option it could be that option's value (--port 8080), so that opens the chat.
+      const after = at > 0 ? argv.slice(at + 1).filter((x) => x !== "--rc") : [];
+      const words = after.length && !after[0].startsWith("-") ? after : [];
       const m = got && (got.named || !want) ? arcModel(got.arc, all, cfg) : models.resolve(all, want);
       if (!m) die(`no model matching "${want || ""}"${await hubHint(cfg, want)}`);
       const system = got ? require("../lib/arcs").compose(got.arc, { surface: "chat" }) || null : null;

@@ -828,15 +828,21 @@ test("arcflare run <model> \"question\" prints only the answer, and reads piped 
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   try {
     fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ port: srv.address().port }));
-    const child = require("child_process").spawn(process.execPath, [path.join(__dirname, "../bin/arcflare.js"), "run", "asktest", "what", "is it"],
-      { env: { ...process.env, ARCFLARE_HOME: home, HOME: home, USERPROFILE: home } });
-    let out = "", err = "";
-    child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
-    child.stdin.end("some text\n");
-    const code = await new Promise((r) => child.on("close", r));
+    const run = async (...args) => {
+      const child = require("child_process").spawn(process.execPath, [path.join(__dirname, "../bin/arcflare.js"), "run", "asktest", ...args],
+        { env: { ...process.env, ARCFLARE_HOME: home, HOME: home, USERPROFILE: home } });
+      let out = "", err = "";
+      child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
+      child.stdin.end("some text\n");
+      return { code: await new Promise((r) => child.on("close", r)), out, err };
+    };
+    const { code, out, err } = await run("what", "is it");
     assert.strictEqual(code, 0, err);
     assert.strictEqual(out, "42\n");
     assert.deepStrictEqual(asked.messages, [{ role: "user", content: "what is it\n\nsome text" }]);
+    asked = null;
+    await run("--port", "8080");
+    assert.ok(!asked || asked.messages[0].content !== "8080\n\nsome text", "an option's value is not a question");
   } finally { srv.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });
 
