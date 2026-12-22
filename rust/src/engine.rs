@@ -109,6 +109,16 @@ pub fn record(run: &Value) -> std::io::Result<()> {
     std::fs::write(file, serde_json::to_string_pretty(run)?)
 }
 
+/// Is there a program with this number?
+pub fn alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    return i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw)
+        .is_some_and(|p| rustix::process::test_kill_process(p) != Err(rustix::io::Errno::SRCH));
+    #[cfg(not(unix))]
+    Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]).output()
+        .map_or(true, |o| String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\"")))
+}
+
 /// Stops it and waits until it is gone, because until then it holds the port.
 pub fn stop_and_wait() {
     let Some((pid, exe)) = recorded() else { stop(); return };

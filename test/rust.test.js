@@ -121,7 +121,7 @@ test("ps says the same with and without a server, and when it answers badly", { 
   let health = { status: "ok" }, models = [{ id: "a:Q4" }, { id: "b é" }];
   const srv = http.createServer((req, res) => {
     // Written to the socket itself: Node's server would not send chunks to a client that asked with HTTP/1.0.
-    if (health === "chunks") return res.socket.end(`HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n${
+    if (health === "chunks") return res.socket?.end(`HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n${
       (req.url === "/health" ? ['{"status":', '"ok"}'] : ['{"data":[{"id"', ':"in chunks"}]}']).map((c) => `${c.length.toString(16)}\r\n${c}\r\n`).join("")}0\r\n\r\n`);
     if (req.url === "/health") { res.statusCode = health.code || 200; return res.end(JSON.stringify(health)); }
     res.end(models && JSON.stringify({ data: models }));
@@ -207,17 +207,30 @@ test("serve does not claim a server it did not start", needsFake, async () => {
   await gone(theirs.pid);
 
   // One that begins to answer just after serve asked is not "another program".
-  let asked = 0;
-  const late = http.createServer((_q, res) => { res.statusCode = asked++ ? 200 : 503; res.end('{"status":"ok"}'); });
-  await new Promise((r) => late.listen(port, "127.0.0.1", r));
-  const second = await run(RUST, ["serve"]);
-  late.closeAllConnections();
-  await new Promise((r) => late.close(r));
-  assert.strictEqual(second.code, 0, second.err);
+  put(".arcflare/config.json", JSON.stringify({ port, llamaServer: exe }));
+  const both = [[RUST], [process.execPath, JS]];
+  for (const [cmd, ...pre] of both) {
+    let asked = 0;
+    const late = http.createServer((_q, res) => { res.statusCode = asked++ ? 200 : 503; res.end('{"status":"ok"}'); });
+    await new Promise((r) => late.listen(port, "127.0.0.1", r));
+    const second = await run(cmd, [...pre, "serve"]);
+    late.closeAllConnections();
+    await new Promise((r) => late.close(r));
+    assert.strictEqual(second.code, 0, second.err);
+  }
+
+  // A lock that a killed command left behind holds nobody up: its number is of a program that has ended, or by now of another one.
+  for (const [cmd, ...pre] of both) for (const pid of [theirs.pid, process.pid]) {
+    const lock = put(".arcflare/serve.lock", String(pid));
+    if (pid === process.pid) fs.utimesSync(lock, new Date(), new Date(Date.now() - 3600000));
+    assert.strictEqual((await run(cmd, [...pre, "serve"])).code, 0);
+    assert.ok(!fs.existsSync(path.join(af, "serve.lock")));
+    await run(cmd, [...pre, "stop"]);
+  }
 
   // Twice at once: one gets the port, and that is the one that stop ends.
-  for (let i = 0; i < 5; i++) {
-    const two = await Promise.all([run(RUST, ["serve"]), run(RUST, ["serve"])]);
+  for (let i = 0; i < 9; i++) { // Rust twice, Node twice, one of each
+    const two = await Promise.all([0, 1].map((n) => { const [cmd, ...pre] = both[[0, 1, n][i % 3]]; return run(cmd, [...pre, "serve"]); }));
     assert.deepStrictEqual(two.map((x) => x.code), [0, 0], JSON.stringify(two));
     const { pid } = JSON.parse(fs.readFileSync(RUN, "utf8"));
     assert.match((await run(RUST, ["stop"])).out, /stopped/);

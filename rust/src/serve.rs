@@ -4,7 +4,7 @@ use crate::backend::{self, SERVER};
 use crate::{engine, env, fail, home, models, ui, user_home};
 use serde_json::{json, Value};
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -44,6 +44,8 @@ pub fn serve(cfg: &Value, args: &[String]) -> Option<String> {
 /// Sees to it that the server runs. `tick` gets the seconds waited, from the moment that it has to be started.
 pub fn bring_up(cfg: &Value, exe: &Path, port: u16, restart: bool, tick: &mut dyn FnMut(f64)) -> Result<(), Down> {
     let down = |why: String| Down { why, log: String::new() };
+    if !restart && engine::healthy(port) { return Ok(()); }
+    let _lock = Lock::take(tick).map_err(down)?;
     if engine::healthy(port) {
         if !restart { return Ok(()); }
         engine::stop_and_wait();
@@ -72,6 +74,34 @@ pub fn bring_up(cfg: &Value, exe: &Path, port: u16, restart: bool, tick: &mut dy
         std::thread::sleep(Duration::from_millis(500));
     }
 }
+
+/// One command starts a server at a time, of either version: see startLock in lib/serve.js. Dropping it lets the next one in.
+struct Lock(PathBuf);
+
+impl Lock {
+    fn take(tick: &mut dyn FnMut(f64)) -> Result<Lock, String> {
+        let file = home().join("serve.lock");
+        let _ = fs::create_dir_all(home());
+        let t0 = Instant::now();
+        loop {
+            match fs::OpenOptions::new().write(true).create_new(true).open(&file) {
+                Ok(mut f) => { let _ = write!(f, "{}", std::process::id()); return Ok(Lock(file)); }
+                Err(e) if e.kind() == ErrorKind::AlreadyExists || (cfg!(windows) && e.kind() == ErrorKind::PermissionDenied) => {}
+                Err(e) => return Err(format!("could not write {}: {e}", file.display())),
+            }
+            let pid = fs::read_to_string(&file).ok().and_then(|p| p.trim().parse::<u32>().ok());
+            let age = fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map_or(0, |a| a.as_secs());
+            if age > if pid.is_some() { 660 } else { 5 } || pid.is_some_and(|p| !engine::alive(p)) { let _ = fs::remove_file(&file); continue; }
+            if t0.elapsed() > Duration::from_secs(600) {
+                return Err(format!("another arcflare command has been starting the server for 10 minutes. If none is running, delete {}", file.display()));
+            }
+            tick(t0.elapsed().as_secs_f64().round());
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+}
+
+impl Drop for Lock { fn drop(&mut self) { let _ = fs::remove_file(&self.0); } }
 
 /// The last lines of server.log.
 pub fn log_tail(n: usize) -> String {
