@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: ["claude/**"]
-    paths: ["rust/Cargo.*", "rust/licenses.js", ".github/workflows/rust-build.yml"]
+    paths: ["rust/Cargo.*", "rust/src/**", "rust/licenses.js", ".github/workflows/rust-build.yml"]
 
 permissions:
   contents: read

@@ -16,7 +16,7 @@ installers still give you the Node version. `arcflare rust` downloads this one, 
 | 6 | a first download to try: `arcflare rust` | done, from the next release on |
 | 7 | the rest, one by one | next |
 
-Everything else is handed to `bin/arcflare.js`, and so are `ps`, `stop` and `serve` when LM Studio is
+Everything else is handed to `bin/arcflare.js`, and so are `run`, `ps`, `stop` and `serve` when LM Studio, Strata or Basalt is
 the engine. `serve` is also handed over when llama.cpp still has to be downloaded. Both
 versions share `~/.arcflare`, so they can be used side by side.
 
