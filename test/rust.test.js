@@ -15,7 +15,7 @@ const skip = !fs.existsSync(RUST) && "the Rust version is not built";
 const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "arcflare-rust-")));
 process.on("exit", () => fs.rmSync(home, { recursive: true, force: true }));
 const af = path.join(home, ".arcflare");
-const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home, LOCALAPPDATA: path.join(home, "local"),
+const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, PATHEXT: process.env.PATHEXT, HOME: home, USERPROFILE: home, LOCALAPPDATA: path.join(home, "local"),
   ARCFLARE_HOME: af, ARCFLARE_NO_UPDATE_CHECK: "1" };
 for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
 
@@ -355,7 +355,7 @@ async function chatBoth(args, lines, reset = () => {}) {
   return seen[1];
 }
 
-test("the chat says, asks and saves the same", needsFake, async () => {
+test("the chat says, asks and saves the same", { ...needsFake, timeout: 300000 }, async () => {
   put(".arcflare/models/Chat-1B-Q8_0.gguf", gguf({ "general.architecture": S("x") }));
   const exe = put(`bin/llama-server${path.extname(RUST)}`, fs.readFileSync(FAKE));
   fs.chmodSync(exe, 0o755);
@@ -383,12 +383,15 @@ test("the chat says, asks and saves the same", needsFake, async () => {
   // In a terminal: Ctrl-C ends a reply, what had arrived stays part of the chat, and at the prompt it leaves.
   if (process.platform !== "win32" && spawnSync("python3", ["-c", "import pty"]).status === 0) {
     fs.rmSync(ASKED, { force: true });
-    const typed = String.raw`import os,pty,sys
+    const typed = String.raw`import os,pty,signal,sys
+signal.alarm(60)
 pid,fd=pty.fork()
 if pid==0: os.execv(sys.argv[1],sys.argv[1:])
+seen=b""
 def until(what):
-    seen=b""
+    global seen
     while what not in seen: seen+=os.read(fd,65536)
+    seen=seen.split(what,1)[1]
 ready="\u276f".encode()
 for keys,then in [(b"",ready),(b"slowx\x7f\r",b"half"),(b"\x03",ready),(b"after\r",b"gpu="),(b"",ready),(b"\x03",None)]:
     os.write(fd,keys)
@@ -404,9 +407,9 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,0)[1]))`;
   }
   // An option after the model is the Node version's.
   await same(["run", "no-such-model", "--rc"]);
-}, 60000);
+});
 
-test("run loads a model with the same settings, and gives up the same things until it fits", needsFake, async () => {
+test("run loads a model with the same settings, and gives up the same things until it fits", { ...needsFake, timeout: 1200000 }, async () => {
   const GB = 1024;
   const meta = (extra) => gguf({ "general.architecture": S("q"), "q.context_length": N(262144), "q.block_count": N(48), "q.embedding_length": N(2048),
     "q.attention.head_count": N(32), "q.attention.head_count_kv": N(8), "q.attention.key_length": N(128), ...extra });
@@ -476,7 +479,7 @@ test("run loads a model with the same settings, and gives up the same things unt
 
   put(".arcflare/models/Other-9B.basalt", "x"); // another engine's file is not given to llama-server
   assert.match((await same(["run", "other-9b", "q"])).err, /needs another engine: arcflare engine basalt/);
-}, 180000);
+});
 
 test("every other command, and LM Studio, goes to the Node version", { skip }, async () => {
   assert.match((await same(["--version"])).out, /^arcflare \d/);
