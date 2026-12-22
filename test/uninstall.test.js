@@ -147,6 +147,9 @@ test("install plans come only from commands the CLI really has", () => {
     ["gen", "setup", "kokoro"]);
   assert.deepStrictEqual(hub.installPlan({ slug: "flux.1-schnell", run: 'arcflare gen image "a boat"', runnable: true }).argv,
     ["gen", "setup", "flux.1-schnell"]);
+  assert.strictEqual(hub.installPlan({ slug: "flux.1-schnell", run: 'arcflare gen image "a -m b"', runnable: true }).id, "flux.1-schnell",
+    "a -m inside the prompt is not the model");
+  assert.strictEqual(hub.installPlan({ slug: "other", run: 'arcflare gen video "a -m b" -m wan2.2-ti2v-5b --frames 49', runnable: true }).id, "wan2.2-ti2v-5b");
   assert.strictEqual(hub.installPlan({ run: "arcflare run qwen2.5", runnable: false }).kind, "none",
     "a placeholder command from the early catalogue is not run");
 });

@@ -6,9 +6,7 @@ Last checked: 2026-12-21 (sections 1, 2 and 7).
 ## 1. Finish `arcflare abliterate`
 
 It is in CLI 1.6.0. One complete run was made on 2026-12-21: Qwen3 0.6B refused 50 of 100 test requests before and 1
-after, in 3 min 32 s on a CPU, and the Q8_0 copy answers. Its docs page, credits and post are on the site's branch
-`claude/clever-ptolemy-hwepiz`, to go live after the release. Then refresh the offline model list
-(`node scripts/snapshot-hub.js`), which still has no command for FLUX.1 schnell.
+after, in 3 min 32 s on a CPU, and the Q8_0 copy answers. Its docs page, credits and post are live.
 
 Still to do: a run with llama-quantize (Q4_K_M), a larger model on a GPU, and how much worse the copy is at other things.
 
