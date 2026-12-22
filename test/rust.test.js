@@ -581,6 +581,117 @@ test("run loads a model with the same settings, and gives up the same things unt
   assert.match((await same(["run", "other-9b", "q"])).err, /needs another engine: arcflare engine basalt/);
 });
 
+test("pull fetches the same files, goes on where it stopped and gives up with the same words", { skip, timeout: 300000 }, async () => {
+  const crypto = require("crypto");
+  const cache = path.join(home, "pulled");
+  const file = (rfilename, n = 5000) => ({ rfilename, body: Buffer.from(Array.from({ length: n }, (_, i) => (i * 7 + rfilename.length) % 251)) });
+  const repos = {}, asked = [];
+  const repo = (id, names, change = {}) => {
+    const files = names.map((n) => typeof n === "string" ? file(n) : n);
+    repos[id] = { files, info: { sha: "abc123", siblings: files.map((f) => ({ rfilename: f.rfilename, size: f.body.length,
+      lfs: { size: f.body.length, sha256: crypto.createHash("sha256").update(f.body).digest("hex") } })), ...change } };
+    return repos[id];
+  };
+  // How it answers a file: "whole" ignores Range, "short" stops halfway.
+  let how = "";
+  const cdn = http.createServer((req, res) => {
+    asked.push(["cdn", req.url, req.headers.authorization, req.headers.range]);
+    const [, id, name] = /^\/f\/([^/]+\/[^/]+)\/(.*)$/.exec(decodeURIComponent(req.url));
+    const { body } = repos[id].files.find((f) => f.rfilename === name);
+    const from = how !== "whole" && Number((/bytes=(\d+)-/.exec(req.headers.range) || [])[1]) || 0;
+    if (from >= body.length) { res.statusCode = 416; return res.end(); }
+    res.writeHead(from ? 206 : 200, { "Content-Length": body.length - from });
+    if (how !== "short") return res.end(body.subarray(from));
+    res.write(body.subarray(from, from + 1000), () => setTimeout(() => res.destroy(), 100));
+  });
+  const hub = http.createServer((req, res) => {
+    asked.push(["hub", req.url, req.headers.authorization, req.headers.range, req.headers["user-agent"]]);
+    const status = /\/status(\d+)\//.exec(req.url);
+    if (status) { res.statusCode = Number(status[1]); return res.end("{}"); }
+    const id = !req.url.startsWith("/api/models/loop/") && !req.url.startsWith("/api/models/me/old/") && (/^\/api\/models\/([^/]+\/[^/]+)\/revision\/main\?blobs=true$/.exec(req.url) || [])[1];
+    if (id) { res.statusCode = repos[id] ? 200 : 404; return res.end(JSON.stringify(repos[id] ? repos[id].info : {})); }
+    const moved = /^\/api\/models\/me\/old(\/.*)$/.exec(req.url); // renamed: the token goes along
+    if (moved) { res.writeHead(307, { Location: `/api/models/me/one${moved[1]}` }); return res.end(); }
+    if (req.url.startsWith("/api/models/loop/")) { res.writeHead(302, { Location: req.url }); return res.end(); }
+    const [, repoId, name] = /^\/([^/]+\/[^/]+)\/resolve\/[^/]+\/(.*)$/.exec(req.url);
+    res.writeHead(302, { Location: `http://127.0.0.1:${cdn.address().port}/f/${repoId}/${name}` });
+    res.end();
+  });
+  for (const s of [cdn, hub]) await new Promise((r) => s.listen(0, "127.0.0.1", r));
+  const at = `http://127.0.0.1:${hub.address().port}`;
+  const tree = (d = cache) => fs.existsSync(d) ? fs.readdirSync(d, { recursive: true }).map(String).sort().filter((f) => fs.statSync(path.join(d, f)).isFile())
+    .map((f) => [f, fs.readFileSync(path.join(d, f)).toString("base64")]) : [];
+  /** Pulls with both from the same start, and compares what they say, leave behind and ask for. */
+  const both = async (args, { before, code = 0, says = true, extra } = {}) => {
+    const seen = [];
+    for (const [cmd, ...pre] of [[process.execPath, JS], [RUST]]) {
+      fs.rmSync(cache, { recursive: true, force: true });
+      if (before) before();
+      asked.length = 0;
+      const said = await run(cmd, [...pre, "pull", ...args], { HF_ENDPOINT: at, LLAMA_CACHE: cache, ...extra });
+      assert.strictEqual(said.code, code, said.out + said.err);
+      seen.push({ said: says ? said : null, tree: tree(), asked: asked.slice() });
+    }
+    assert.deepStrictEqual(seen[1], seen[0], args.join(" "));
+    return seen[1];
+  };
+  const part = (id, name, data) => () => { const f = path.join(cache, `models--${id.replace("/", "--")}`, "snapshots/abc123", name + ".part"); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, data); };
+  try {
+    repo("me/eyes", ["README.md", "Eyes-Q8_0.gguf", "think/Eyes-Q4_K_M.gguf", "Eyes-q4_k_m.GGUF", "mmproj-F32.gguf", "mmproj-BF16-4x.gguf", "Eyes.mmproj-f16.gguf"]);
+    const eyes = await both(["me/eyes"], { extra: { HF_TOKEN: "hf_x" } });
+    assert.deepStrictEqual(eyes.tree.map(([f]) => path.basename(f)).sort(), ["main", "Eyes-q4_k_m.GGUF", "Eyes.mmproj-f16.gguf"].sort());
+    assert.deepStrictEqual([...new Set(eyes.asked.map((a) => a[0] + a[2]))], ["hubBearer hf_x", "cdnundefined"]); // the token stays with the hub
+    // Without Node.js: it is really the Rust version.
+    assert.strictEqual((await run(RUST, ["pull", "me/eyes"], { HF_ENDPOINT: at, LLAMA_CACHE: cache, PATH: "/nonexistent" })).code, 0);
+    const again = () => { for (const [f, b] of eyes.tree) { fs.mkdirSync(path.dirname(path.join(cache, f)), { recursive: true }); fs.writeFileSync(path.join(cache, f), Buffer.from(b, "base64")); } };
+    assert.match((await both(["me/eyes"], { before: again })).said.out, /already here/);
+    await both([" hf.co/me/eyes:q8_0"]);
+    await both(["https://huggingface.co/me/eyes:Q8_0"], { extra: { LLAMA_CACHE: "", HOME: cache, USERPROFILE: cache, LOCALAPPDATA: cache, ARCFLARE_HOME: path.join(cache, "af") } }); // the usual folder
+    assert.match((await both(["me/eyes:Q5"], { code: 1 })).said.out, /no "Q5" file in this repo; it has: Q8_0, Q4_K_M, q4_k_m/);
+
+    repo("me/parts", ["Big-UD-IQ4_NL_XL.gguf", ...[3, 1, 2].map((n) => `x/Big-UD-IQ4_NL-0000${n}-of-00003.gguf`), "Big-MXFP4_MOE.gguf", "Big-it.gguf", "a b/Odd #1+é-Q2_K.gguf"]);
+    assert.match((await both(["me/parts:iq4_nl"])).said.out, /00001-of[^]*00002-of[^]*00003-of/);
+    await both(["me/parts:Q2_K"]);
+    await both(["me/parts"]); // no Q4_K_M: the first
+    await both(["me/parts:no"], { code: 1 });
+
+    const { files: [one] } = repo("me/one", [file("One-Q4_K_M.gguf", 700000)]);
+    const name = one.rfilename;
+    repos["me/old"] = repos["me/one"];
+    await both(["me/old"], { extra: { HF_TOKEN: "hf_x" } });
+    const went = async (data, opts) => (await both(["me/one"], { before: part("me/one", name, data), ...opts })).asked.filter((a) => a[0] === "cdn").map((a) => a[3]);
+    assert.deepStrictEqual(await went(one.body.subarray(0, 300)), ["bytes=300-"]);
+    assert.deepStrictEqual(await went(one.body), []);
+    assert.deepStrictEqual(await went(Buffer.concat([one.body, one.body])), [undefined]);
+    assert.deepStrictEqual(await went(Buffer.alloc(300), { code: 1 }), ["bytes=300-"]); // the wrong start: found at the end, and thrown away
+    how = "whole";
+    assert.deepStrictEqual(await went(one.body.subarray(0, 300)), ["bytes=300-", undefined]);
+    how = "short"; // the words are the system's own, and what came is kept
+    const cut = await both(["me/one"], { code: 1, says: false });
+    assert.deepStrictEqual(cut.tree.find(([f]) => f.endsWith(".part")), [path.join("models--me--one", "snapshots", "abc123", name + ".part"), one.body.subarray(0, 1000).toString("base64")]);
+    how = "";
+    // Nothing known of the size or the sum, and a server that cannot go on from there.
+    repos["me/one"].info.siblings = [{ rfilename: name }];
+    assert.deepStrictEqual(await went(one.body), ["bytes=700000-", undefined]);
+    repos["me/one"].info.siblings = [{ rfilename: name, size: 800000 }];
+    assert.match((await both(["me/one"], { code: 1 })).said.out, /incomplete download: 700000 of 800000/);
+
+    repo("me/none", ["README.md", "mmproj-F16.gguf"]);
+    for (const ref of ["me/none", "me/gone", "a/b/c", "me/", "a b/c", "status401/x", "status403/x", "status500/x", "loop/x"]) await both([ref], { code: 1 });
+    for (const bad of ["../../x-Q4_K_M.gguf", "a\\..\\..\\x-Q4_K_M.gguf"]) { repo("me/evil", [bad]); assert.match((await both(["me/evil"], { code: 1 })).said.out, /refusing a file name/); }
+    for (const sha of ["..", "a/b"]) { repo("me/evil", ["x-Q4_K_M.gguf"], { sha }); await both(["me/evil"], { code: 1 }); }
+    repo("me/x-Abliterated", ["x-Q4_K_M.gguf"]);
+    assert.match((await both(["me/x-Abliterated"], { code: 1 })).said.err, /accept-uncensored/);
+    await both(["me/x-Abliterated", "--accept-uncensored"]);
+    await both(["me/x-Abliterated"], { extra: { ARCFLARE_ACCEPT_UNCENSORED: "1" } });
+    await both([], { code: 1 });
+    await both(["not-a-repo-at-all"], { code: 1, extra: { ARCFLARE_HUB: "http://127.0.0.1:9" } }); // the Node version looks in the hub
+    const off = await run(RUST, ["pull", "me/one"], { HF_ENDPOINT: "http://127.0.0.1:9", LLAMA_CACHE: cache });
+    assert.match(off.out, /could not reach 127\.0\.0\.1:9: /);
+    assert.strictEqual(off.code, 1);
+  } finally { for (const s of [cdn, hub]) { s.closeAllConnections(); s.close(); } }
+});
+
 test("every other command, and LM Studio, goes to the Node version", { skip }, async () => {
   assert.match((await same(["--version"])).out, /^arcflare \d/);
   assert.strictEqual((await same(["run", "no such model", "a \"quoted\" question"])).code, 1);

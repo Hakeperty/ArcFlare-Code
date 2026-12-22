@@ -88,7 +88,7 @@ fn walk(dir: &Path, depth: u32, hits: &mut Vec<PathBuf>) {
 }
 
 /// "Model-00002-of-00005.gguf" -> ("Model", 2, "00005")
-fn shard(name: &str) -> Option<(&str, u32, &str)> {
+pub fn shard(name: &str) -> Option<(&str, u32, &str)> {
     let stem = strip_ext(name);
     let at = stem.len().checked_sub(15)?;
     if stem.len() == name.len() || !stem.is_char_boundary(at) { return None; }
@@ -113,7 +113,7 @@ fn is_auxiliary(name: &str) -> bool {
     has_mmproj(&n) || n.starts_with("mtp-") || n.contains("eagle3")
 }
 
-fn has_mmproj(name: &str) -> bool {
+pub fn has_mmproj(name: &str) -> bool {
     let n = name.to_lowercase();
     n.starts_with("mmproj") || n.contains(".mmproj") || n.contains("-mmproj")
 }

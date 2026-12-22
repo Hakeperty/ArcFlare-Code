@@ -11,6 +11,8 @@ mod http;
 mod load;
 mod modelfile;
 mod models;
+mod net;
+mod pull;
 mod serve;
 mod ui;
 
@@ -26,6 +28,7 @@ fn main() {
     let other = ["lmstudio", "strata", "basalt"].iter().any(|e| cfg["engine"] == *e);
     match args.first().map(String::as_str) {
         Some("ls" | "list" | "models") => print(&models::list(&models::discover())),
+        Some("pull") => if !pull::pull(&cfg, &args) { node() },
         Some("ps" | "status") if !other => print(&engine::status(engine::port(&cfg))),
         Some("stop") if !other => print(engine::stop_message().as_str()),
         Some("run") if !other => if !ask::run(&cfg, &args) { node() },

@@ -19,6 +19,7 @@ fn wrap(code: &str, s: &str) -> String {
 }
 pub fn accent(s: &str) -> String { wrap("38;5;214", s) }
 pub fn green(s: &str) -> String { wrap("38;5;43", s) }
+pub fn bold(s: &str) -> String { wrap("1", s) }
 pub fn dim(s: &str) -> String { wrap("2", s) }
 pub fn red(s: &str) -> String { wrap("38;5;203", s) }
 

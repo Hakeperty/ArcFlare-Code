@@ -11,8 +11,9 @@ released yet: the installers still give you the Node version. Answers do not get
 | 3b | the same, loading the model first | done |
 | 3c | `run <model>`: the chat | done |
 | 3d | `run` with an Arc (ArcFlare's own models, and those from `arcflare create`), `--arc`, `--no-arc` | done |
-| 4 | `pull`, and https for it | next |
-| 5 | a first download to try, and the rest one by one | |
+| 4 | `pull` | done |
+| 5 | fetching the instructions of the Arcs without Node.js | next |
+| 6 | a first download to try, and the rest one by one | |
 
 Everything else is handed to `bin/arcflare.js`, and so are `ps`, `stop` and `serve` when LM Studio is
 the engine. `serve` is also handed over when llama.cpp still has to be downloaded. Both
@@ -30,6 +31,9 @@ Known differences:
   version fetches them and does that run. It also says how to get an Arc's model when it is not here. `arcs`, `create` and
   `show` are still the Node version's.
 - A `PARAMETER` in a Modelfile has to be a plain number: the Node version also takes `0x10`.
+- `pull` with a name that is no Hugging Face repo is the Node version's: it looks for it in the hub.
+- `pull` uses the proxy in `HTTPS_PROXY`. `NODE_EXTRA_CA_CERTS` takes the place of the built-in list of certificates, where Node adds to
+  it. When a connection fails, the words are the system's own.
 - Lines that are piped into the chat all at once each get an answer; the Node version only answers the first.
 
 ## Build and test
@@ -53,6 +57,9 @@ Read from the crates' own metadata on 2026-12-22. Before a download is published
 - `rustyline` (MIT) is the line that you type in: arrow keys, and earlier lines with arrow up. `ctrlc` (MIT or Apache-2.0) lets
   Ctrl-C end a reply and not the chat.
 - `flate2` (MIT or Apache-2.0) unpacks the saved instructions of the Arcs.
-- What those use is under MIT or Apache-2.0 (or a choice that includes one of them), except `foldhash`, which is Zlib, and on
+- `ureq` (MIT or Apache-2.0) does https, with `rustls` (Apache-2.0, ISC or MIT). `ring` (Apache-2.0 and ISC) has the ciphers, and
+  the checksums of downloads.
+- What those use is under MIT or Apache-2.0 (or a choice that includes one of them), except `foldhash`, which is Zlib, `rustls-webpki`
+  and `untrusted` (ISC), `subtle` (BSD-3-Clause), `webpki-roots` (CDLA-Permissive-2.0: Mozilla's list of certificates), and on
   Windows `clipboard-win` and `error-code`, which are BSL-1.0 (the Boost licence).
   `unicode-ident` (MIT or Apache-2.0, and Unicode-3.0) is only used while building.

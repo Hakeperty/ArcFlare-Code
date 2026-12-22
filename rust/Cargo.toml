@@ -8,9 +8,12 @@ publish = false
 [dependencies]
 ctrlc = "3.5.4"
 flate2 = "1.1.11"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustyline = { version = "19.0.0", default-features = false }
 serde_json = { version = "1", features = ["preserve_order"] }
 terminal_size = "0.4"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
