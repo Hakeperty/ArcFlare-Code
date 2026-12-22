@@ -787,6 +787,53 @@ test("chat reports server errors and cut-off answers instead of an empty reply",
   } finally { srv.close(); }
 });
 
+test("a chat reply can be stopped and keeps what had arrived, and says when the model thinks first", async () => {
+  const http = require("http");
+  const srv = http.createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    for (const delta of [{ reasoning_content: "hm" }, { reasoning_content: "hm" }, { content: "hel" }]) res.write(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`);
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const stop = new AbortController();
+  let thought = 0;
+  try {
+    const out = await cli.chatOnce(srv.address().port, "m", [], () => stop.abort(), null, { signal: stop.signal, onThink: () => thought++ });
+    assert.strictEqual(out, "hel");
+    assert.strictEqual(thought, 1);
+  } finally { srv.closeAllConnections(); srv.close(); }
+});
+
+test("arcflare run <model> \"question\" prints only the answer, and reads piped text", async () => {
+  const http = require("http");
+  const home = tmpdir("ask");
+  const file = put(home, "models", "Asktest", "Asktest-Q4_K_M.gguf");
+  let asked;
+  const srv = http.createServer((req, res) => {
+    if (req.url === "/health") return res.end('{"status":"ok"}');
+    if (req.url === "/v1/models") return res.end(JSON.stringify({ data: [{ id: "asktest", status: { args: ["--model", file] } }] }));
+    let b = "";
+    req.on("data", (d) => { b += d; }).on("end", () => {
+      asked = JSON.parse(b);
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "42" } }] })}\n\ndata: [DONE]\n\n`);
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  try {
+    fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({ port: srv.address().port }));
+    const child = require("child_process").spawn(process.execPath, [path.join(__dirname, "../bin/arcflare.js"), "run", "asktest", "what", "is it"],
+      { env: { ...process.env, ARCFLARE_HOME: home, HOME: home, USERPROFILE: home } });
+    let out = "", err = "";
+    child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { err += d; });
+    child.stdin.end("some text\n");
+    const code = await new Promise((r) => child.on("close", r));
+    assert.strictEqual(code, 0, err);
+    assert.strictEqual(out, "42\n");
+    assert.deepStrictEqual(asked.messages, [{ role: "user", content: "what is it\n\nsome text" }]);
+  } finally { srv.close(); fs.rmSync(home, { recursive: true, force: true }); }
+});
+
 test("a GGUF's file_type is named the way llama.cpp numbers it (gpt-oss files are 38, MXFP4)", () => {
   // Read from ggml-org/gpt-oss-20b-GGUF on 2026-11-26: general.file_type = 38.
   const sum = (ft) => gguf.summarize({ "general.architecture": "x", "general.file_type": ft });

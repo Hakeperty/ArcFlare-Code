@@ -408,18 +408,20 @@ async function offerEngineInstall() {
 
 // ------------------------------------------------------------------ chat ----
 
-function chatOnce(port, model, messages, onDelta, sampling = null) {
-  return new Promise((resolve, reject) => {
+/** `signal` stops the reply: what had arrived by then is the answer. `onThink` runs once, when a model starts by thinking. */
+function chatOnce(port, model, messages, onDelta, sampling = null, { signal, onThink } = {}) {
+  let full = "";
+  return new Promise((resolve, fail) => {
+    const reject = (e) => (signal && signal.aborted ? resolve(full) : fail(e));
     // A Modelfile's PARAMETER lines, when the chat is with an Arc.
     const body = JSON.stringify({ model, messages, stream: true, ...(sampling || {}) });
     const req = http.request(
       {
-        host: "127.0.0.1", port, path: "/v1/chat/completions", method: "POST",
+        host: "127.0.0.1", port, path: "/v1/chat/completions", method: "POST", signal,
         headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) },
       },
       (res) => {
         let buf = "";
-        let full = "";
         // An error reply is JSON, not a stream: say what it was rather than show an empty answer.
         if (res.statusCode >= 400) {
           res.on("data", (d) => { buf += d; });
@@ -444,6 +446,7 @@ function chatOnce(port, model, messages, onDelta, sampling = null) {
               if (j.error) { req.destroy(); return reject(new Error(String(j.error.message || j.error))); }
               const d0 = j.choices && j.choices[0] && j.choices[0].delta;
               const piece = d0 && (d0.content || "");
+              if (d0 && d0.reasoning_content && onThink) { onThink(); onThink = null; }
               if (piece) { full += piece; onDelta(piece); }
             } catch {}
           }
@@ -456,6 +459,45 @@ function chatOnce(port, model, messages, onDelta, sampling = null) {
     req.on("error", reject);
     req.end(body);
   });
+}
+
+/** A chat as Markdown, for /save. An Arc's instructions are left out: they are never shown. */
+function chatMarkdown(history, name) {
+  return history.filter((m) => m.role !== "system")
+    .map((m) => `## ${m.role === "user" ? "You" : name}\n\n${m.content.trim()}\n`).join("\n");
+}
+
+/**
+ * `arcflare run <model> "question"`: one answer, then exit. Text piped in is read as part of the question.
+ * Only the answer goes to stdout, so it can be piped on or saved.
+ */
+async function askOnce(cfg, m, question, { system, sampling }) {
+  const note = (t) => { if (process.stderr.isTTY) process.stderr.write(`  ${c.dim(t)}\n`); };
+  let piped = "";
+  if (!process.stdin.isTTY) {
+    // A program that starts this one and leaves its input open would wait for ever: say so. Never guess that no more is coming.
+    const waiting = setTimeout(() => process.stderr.write("  waiting for the piped text to end (nothing to pipe? add < /dev/null)\n"), 3000);
+    for await (const d of process.stdin.setEncoding("utf8")) piped += d;
+    clearTimeout(waiting);
+  }
+  const text = piped.trim() ? `${question}\n\n${piped.trim()}` : question;
+  let port = cfg.port || DEFAULT_PORT;
+  // A model the running server already has is used as it is: a script asking ten questions loads it once.
+  let id = !usesLmStudio(cfg) && (await engine.status(port)).running ? await engine.servedIdForFile(port, m.file) : null;
+  if (!id) {
+    note(`loading ${displayName(m)}`);
+    const { best } = contextChoices(m, await planningBudget(cfg));
+    const r = await serve.prepareModel(cfg, m, best.ctx, best.cacheType).catch((e) => die(
+      e.code === "NO_ENGINE" ? "llama.cpp isn't installed: run arcflare engine install" : e.message));
+    if (r.failed) die(`could not load ${displayName(m)}: ${r.error}`);
+    ({ port, servedId: id } = r);
+  }
+  const messages = [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: text }];
+  try {
+    const out = await chatOnce(port, id, messages, (p) => process.stdout.write(p), sampling, { onThink: () => note("thinking") });
+    if (!out.trim()) die("the model gave no answer");
+    process.stdout.write("\n");
+  } catch (e) { die("request failed: " + e.message); }
 }
 
 async function repl(port, modelId, opts = {}) {
@@ -695,6 +737,7 @@ const HELP_GROUPS = [
     ["arcflare pull", "<repo>[:Q]", "download a GGUF from Hugging Face"],
     ["arcflare ls", "", "list the models on this machine"],
     ["arcflare run", "<model>", "start the server and chat"],
+    ["arcflare run", '<model> "question"', "one answer, then exit; reads piped text too: git diff | arcflare run <model> \"review this\""],
     ["arcflare fit", "[model]", "what fits; --run loads each one and times it"],
   ]],
   ["arcs (arcflare's own models)", [
@@ -2231,9 +2274,13 @@ async function main() {
     case "run": {
       const all = models.discover({ meta: true });
       const got = await arcFor(cfg, argv);
-      const want = argv.slice(1).find((x) => !x.startsWith("-"));
+      const [want, ...words] = argv.slice(1).filter((x) => !x.startsWith("-"));
       const m = got && (got.named || !want) ? arcModel(got.arc, all, cfg) : models.resolve(all, want);
       if (!m) die(`no model matching "${want || ""}"${await hubHint(cfg, want)}`);
+      const system = got ? require("../lib/arcs").compose(got.arc, { surface: "chat" }) || null : null;
+      // Same rule as the agent: what the model file declares (its authors' tuning, top_k included) beats the Arc's general setting.
+      const sampling = got ? { ...(got.arc.sampling || {}), ...((models.loadMeta(m) || {}).sampling || {}) } : null;
+      if (words.length) return askOnce(cfg, m, words.join(" "), { system, sampling });
       const budget = await planningBudget(cfg);
       const { best } = contextChoices(m, budget);
       const { port, servedId: id, failed, error } = await prepareModel(cfg, m, best.ctx, best.cacheType);
@@ -2241,10 +2288,9 @@ async function main() {
       console.log(`  ${c.green(ui.sym.ok)} ${got ? `${c.accent(got.arc.name)} ${c.dim("on")} ` : ""}${c.accent(id)} @ ${ui.fmtTokens(best.ctx)} ctx\n`);
       await repl(port, id, {
         rc: argv.includes("--rc"),
-        system: got ? require("../lib/arcs").compose(got.arc, { surface: "chat" }) || null : null,
+        system,
         label: got ? got.arc.name : null,
-        // Same rule as the agent: what the model file declares (its authors' tuning, top_k included) beats the Arc's general setting.
-        sampling: got ? { ...(got.arc.sampling || {}), ...((models.loadMeta(m) || {}).sampling || {}) } : null,
+        sampling,
       });
       return;
     }
