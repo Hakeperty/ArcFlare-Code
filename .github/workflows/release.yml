@@ -69,7 +69,7 @@ jobs:
         with:
           path: files
           merge-multiple: true
-      - run: gh release upload "$TAG" files/* --repo "$GITHUB_REPOSITORY"
+      - run: gh release upload "$TAG" files/* --clobber --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}

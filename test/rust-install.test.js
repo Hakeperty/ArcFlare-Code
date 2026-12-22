@@ -6,7 +6,7 @@ const fs = require("fs");
 const http = require("http");
 const os = require("os");
 const path = require("path");
-const { spawnSync } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 const rust = require("../lib/rust");
 const { allowed } = require("../rust/licenses");
 
@@ -63,6 +63,23 @@ test("it is downloaded, checked, started, and finds the rest of ArcFlare", { ski
   const exe = await rust.install({ home, api });
   assert.strictEqual(exe, rust.program(home));
   assert.strictEqual(fs.readFileSync(path.join(home, "rust", rust.LICENSES), "utf8"), "texts");
+  // A new one that does not start, or cannot take its place, leaves the one from before.
+  const real = files[rust.assetName()];
+  files[rust.assetName()] = Buffer.from("not a program");
+  await assert.rejects(rust.install({ home, api }), /does not start here/);
+  assert.ok(fs.readFileSync(exe).equals(real));
+  files[rust.assetName()] = real;
+  if (process.platform === "win32") {
+    const running = spawn(exe, ["mcp"], { env: { ...process.env, ARCFLARE_HOME: home }, stdio: ["pipe", "ignore", "ignore"] });
+    await new Promise((r) => running.once("spawn", r));
+    await assert.rejects(rust.install({ home, api }), /still running/);
+    assert.throws(() => rust.remove(home), /still running/);
+    running.stdin.end();
+    running.kill();
+    await new Promise((r) => running.exitCode === null && running.signalCode === null ? running.once("exit", r) : r());
+  }
+  await rust.install({ home, api });
+  assert.deepStrictEqual(fs.readdirSync(path.join(home, "rust")).sort(), [path.basename(exe), rust.LICENSES, "node.json"].sort());
   // A command that it does not have itself, without node on the PATH.
   const env = { ...process.env, ARCFLARE_HOME: home, PATH: home, Path: home, NO_COLOR: "1" };
   const said = spawnSync(exe, ["--version"], { encoding: "utf8", env });

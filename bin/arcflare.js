@@ -1576,7 +1576,7 @@ async function slashUpdate(line) {
 async function rustCommand(argv) {
   const rust = require("../lib/rust"), dl = require("../lib/download");
   if (argv[1] === "remove") {
-    rust.remove();
+    try { rust.remove(); } catch (e) { die(e.message); }
     return console.log(`  ${c.green(ui.sym.ok)} the Rust version is removed`);
   }
   if (argv[1]) die("usage: arcflare rust, or arcflare rust remove");
