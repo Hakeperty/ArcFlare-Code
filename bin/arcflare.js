@@ -826,6 +826,7 @@ const HELP_GROUPS = [
   ["maintain", [
     ["arcflare doctor", "", "check engine, GPU and harnesses"],
     ["arcflare update", "", "install the latest (--check, --yes, --from, --pack)"],
+    ["arcflare rust", "[remove]", "download the Rust version, to try beside this one"],
     ["arcflare report", "", "send a bug, complaint or idea"],
     ["arcflare uninstall", "", "wipe ArcFlare (--dry-run to look, --models too)"],
     ["arcflare path", "", "print the ArcFlare home directory"],
@@ -1571,6 +1572,31 @@ async function slashUpdate(line) {
   await require("../lib/update").slash(line, c);
 }
 
+/** arcflare rust: download the Rust version, to try beside this one. arcflare rust remove deletes it. */
+async function rustCommand(argv) {
+  const rust = require("../lib/rust"), dl = require("../lib/download");
+  if (argv[1] === "remove") {
+    rust.remove();
+    return console.log(`  ${c.green(ui.sym.ok)} the Rust version is removed`);
+  }
+  if (argv[1]) die("usage: arcflare rust, or arcflare rust remove");
+  const spin = ui.spinner("finding the Rust version");
+  let step = "";
+  try {
+    const exe = await rust.install({
+      onStep: (t) => { step = t; spin.update(t); },
+      onProgress: (p) => spin.update(`${step}  ${dl.progressText(p, ui.fmtBytes)}`),
+    });
+    spin.stop(`${c.green(ui.sym.ok)} the Rust version of ${VERSION} is here, to try: arcflare itself stays as it is`);
+    console.log(`  ${c.dim("try")}     ${process.platform === "win32" && /\s/.test(exe) ? `& "${exe}"` : /\s/.test(exe) ? `"${exe}"` : exe} ls`);
+    console.log(`  ${c.dim("it does")} ls, ps, run, serve, stop and pull; the rest still goes to Node.js`);
+    console.log(`  ${c.dim("remove")}  arcflare rust remove`);
+  } catch (e) {
+    spin.stop(`${c.red(ui.sym.fail)} ${e.message}`);
+    process.exitCode = 1;
+  }
+}
+
 async function updateCommand(cfg, argv) {
   const upd = require("../lib/update");
 
@@ -1635,6 +1661,7 @@ async function updateCommand(cfg, argv) {
     return;
   }
   console.log(`  ${c.green(ui.sym.ok)} ${r.message}\n`);
+  if (fs.existsSync(require("../lib/rust").program())) console.log(`  ${c.dim("The Rust version is still the one from before. For the new one:")} arcflare rust\n`);
 }
 
 // ----------------------------------------------------------------- report ----
@@ -2783,6 +2810,8 @@ async function main() {
     case "update":
     case "upgrade":
       return updateCommand(cfg, argv);
+    case "rust":
+      return rustCommand(argv);
 
     case "arcs":
     case "arc":

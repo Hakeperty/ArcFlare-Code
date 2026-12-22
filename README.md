@@ -136,6 +136,7 @@ arcflare doctor
 | `arcflare uninstall` | Remove ArcFlare and its files; lists everything first (`--dry-run`, `--models`, `--keep-cli`) |
 | `arcflare rc` | Remote control: QR code, key and relay (`/rc` inside a session; `arcflare rc qr` for just the code) |
 | `arcflare update` | Show what's new and install it (`--check`, `--yes`, `--pack`, `--from <tgz\|dir>` offline) |
+| `arcflare rust` | Download the Rust version of this release, to try beside this one; `arcflare rust remove` deletes it ([what it does](rust/README.md)) |
 | `arcflare harness update [id]` | Update Codex, OpenCode, Hermes, the DeepSeek agents and Claude Code with their own updaters (default: all installed) |
 | `arcflare report` | Send a bug, complaint or idea to [arcflare.net/report](https://arcflare.net/report) (`--title`, `--body`, `--kind`); `/report` in a session |
 | `arcflare mcp logout <server\|--all>` | Delete stored OAuth tokens for hosted MCP servers |

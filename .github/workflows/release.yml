@@ -1,7 +1,8 @@
 # Publishes a GitHub release when a new CLI version reaches main. `arcflare update` already finds a new version by
 # reading package.json on main; this adds the tag and the release notes on GitHub, which /changelog on arcflare.net
 # shows. A version bump ("CLI 1.3.0: ...") must add release-notes/<version>.md, the notes for that release.
-# Nothing is built and no project code runs: the job only reads package.json and the notes.
+# The job that publishes only reads package.json and the notes. The Rust version for `arcflare rust` is built after that, by a
+# workflow that cannot write anything, and added to the release when all of it is there.
 
 name: release
 
@@ -22,6 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,3 +53,23 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: ArcFlare ${{ steps.v.outputs.tag }}
           body_path: ${{ steps.v.outputs.notes }}
+
+  rust:
+    needs: release
+    if: needs.release.outputs.tag != ''
+    uses: ./.github/workflows/rust-build.yml
+
+  add-rust:
+    needs: [release, rust]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - run: gh release upload "$TAG" files/* --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}

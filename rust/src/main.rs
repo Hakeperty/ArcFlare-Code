@@ -49,17 +49,19 @@ fn print(text: &str) {
 
 /// Hand the whole command line, untouched, to bin/arcflare.js.
 fn node() -> ! {
-    let script = std::env::current_exe().ok().and_then(|exe| {
-        exe.canonicalize().unwrap_or(exe).ancestors().map(|d| d.join("bin").join("arcflare.js")).find(|p| p.is_file())
-    });
-    let Some(script) = script else { fail("the rest of ArcFlare (bin/arcflare.js) was not found next to this program") };
+    let exe = std::env::current_exe().map(|exe| exe.canonicalize().unwrap_or(exe)).unwrap_or_default();
+    // `arcflare rust` puts this program in a folder of its own, and writes down where the rest is.
+    let known = read_json(&exe.with_file_name("node.json"));
+    let known = |key: &str| known[key].as_str().map(PathBuf::from).filter(|p| p.is_file());
+    let script = known("script").or_else(|| exe.ancestors().map(|d| d.join("bin").join("arcflare.js")).find(|p| p.is_file()));
+    let Some(script) = script else { fail("the rest of ArcFlare (bin/arcflare.js) was not found. `arcflare rust` puts that right") };
     // Windows' long-path form (\\?\C:\... or \\?\UNC\server\...) is not a path Node accepts for a script.
     let script = script.to_string_lossy();
     let script = match script.strip_prefix(r"\\?\UNC\") {
         Some(rest) => format!(r"\\{rest}"),
         None => script.trim_start_matches(r"\\?\").to_string(),
     };
-    let mut cmd = Command::new("node");
+    let mut cmd = Command::new(known("node").unwrap_or_else(|| "node".into()));
     cmd.arg(script).args(std::env::args_os().skip(1));
     #[cfg(unix)]
     let error = std::os::unix::process::CommandExt::exec(&mut cmd); // only returns if it could not start

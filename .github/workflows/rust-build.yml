@@ -1,0 +1,54 @@
+# Builds the Rust version (rust/) for the systems that `arcflare rust` has a download for. release.yml adds the files to a
+# release. On a working branch it runs when what it builds from changes, so that a build that fails shows before a release.
+name: rust-build
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: ["rust/Cargo.*", "rust/licenses.js", ".github/workflows/rust-build.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # musl, so that it runs on every Linux and not only on one as new as the machine it was built on.
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, name: arcflare-rust-linux-x64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, name: arcflare-rust-linux-arm64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, name: arcflare-rust-darwin-arm64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, name: arcflare-rust-darwin-x64 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, name: arcflare-rust-win32-x64.exe, flags: -C target-feature=+crt-static }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release --locked --manifest-path rust/Cargo.toml --target ${{ matrix.target }}
+        env:
+          RUSTFLAGS: ${{ matrix.flags }}
+      - run: |
+          mkdir out
+          cp rust/target/${{ matrix.target }}/release/arcflare${{ runner.os == 'Windows' && '.exe' || '' }} out/${{ matrix.name }}
+          ls -l out
+          # The Mac that builds the one for Intel cannot be counted on to run it.
+          if [ "${{ matrix.target }}" != x86_64-apple-darwin ]; then out/${{ matrix.name }} ls; fi
+      - if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: node rust/licenses.js /usr/share/doc/musl/copyright > out/arcflare-rust-licenses.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/
+          if-no-files-found: error

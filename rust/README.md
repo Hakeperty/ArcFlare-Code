@@ -1,7 +1,7 @@
 # ArcFlare in Rust
 
-The CLI is moving to Rust one command at a time, so that it can become one file to install, without Node.js. It is not
-released yet: the installers still give you the Node version. Answers do not get faster, because llama.cpp makes them.
+The CLI is moving to Rust one command at a time, so that it can become one file to install, without Node.js. The
+installers still give you the Node version. `arcflare rust` downloads this one, to try beside it. Answers do not get faster, because llama.cpp makes them.
 
 | Step | Commands | State |
 |---|---|---|
@@ -13,7 +13,8 @@ released yet: the installers still give you the Node version. Answers do not get
 | 3d | `run` with an Arc (ArcFlare's own models, and those from `arcflare create`), `--arc`, `--no-arc` | done |
 | 4 | `pull` | done |
 | 5 | fetching the instructions of the Arcs without Node.js | done |
-| 6 | a first download to try, and the rest one by one | next |
+| 6 | a first download to try: `arcflare rust` | done, from the next release on |
+| 7 | the rest, one by one | next |
 
 Everything else is handed to `bin/arcflare.js`, and so are `ps`, `stop` and `serve` when LM Studio is
 the engine. `serve` is also handed over when llama.cpp still has to be downloaded. Both
@@ -55,7 +56,8 @@ Read from the crates' own metadata on 2026-12-22. Before a download is published
 - `terminal_size` (MIT or Apache-2.0) gives the width of the window. `rustix` (MIT or Apache-2.0), which it uses anyway, starts the server apart from the terminal
   and stops it.
 - `rustyline` (MIT) is the line that you type in: arrow keys, and earlier lines with arrow up. `ctrlc` (MIT or Apache-2.0) lets
-  Ctrl-C end a reply and not the chat.
+  Ctrl-C end a reply and not the chat. It stays at 3.4: 3.5 brings `objc2` on a Mac, whose makers are not sure that code made
+  from Apple's SDK may be passed on.
 - `flate2` and `base64` (MIT or Apache-2.0) pack and unpack the saved instructions of the Arcs.
 - `ureq` (MIT or Apache-2.0) does https, with `rustls` (Apache-2.0, ISC or MIT). `ring` (Apache-2.0 and ISC) has the ciphers, and
   the checksums of downloads.
@@ -63,3 +65,5 @@ Read from the crates' own metadata on 2026-12-22. Before a download is published
   and `untrusted` (ISC), `subtle` (BSD-3-Clause), `webpki-roots` (CDLA-Permissive-2.0: Mozilla's list of certificates), and on
   Windows `clipboard-win` and `error-code`, which are BSL-1.0 (the Boost licence).
   `unicode-ident` (MIT or Apache-2.0, and Unicode-3.0) is only used while building.
+- `rust/licenses.js` writes all their texts, with those of Rust's own library and of `musl` (MIT), to the file that comes with the
+  download, and stops the build when a library has a licence that we do not take.

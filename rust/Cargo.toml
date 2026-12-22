@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 base64 = "0.23"
-ctrlc = "3.5.4"
+ctrlc = "~3.4" # 3.5 needs objc2 on a Mac, whose makers are not sure that what comes from Apple's SDK may be passed on
 flate2 = "1.1.11"
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
