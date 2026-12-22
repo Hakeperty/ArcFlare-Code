@@ -12,7 +12,7 @@ use std::time::UNIX_EPOCH;
 pub struct Model { id: String, file: PathBuf, name: String, size: u64, mtime: f64, meta: Value }
 
 /// An absolute path without "." and "..", as Node's path.resolve gives it.
-fn resolve(p: &Path) -> PathBuf {
+pub fn resolve(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()).components() {
         match part { Component::ParentDir => { out.pop(); } Component::CurDir => {} other => out.push(other) }
@@ -20,7 +20,7 @@ fn resolve(p: &Path) -> PathBuf {
     out
 }
 
-fn roots() -> Vec<PathBuf> {
+pub fn roots() -> Vec<PathBuf> {
     let user = user_home();
     let mut all: Vec<Option<PathBuf>> = vec![
         env("ARCFLARE_MODELS").map(Into::into),
@@ -54,11 +54,12 @@ fn existing(paths: impl Iterator<Item = PathBuf>, ok: impl Fn(&Path) -> bool) ->
     out
 }
 
-/// A folder's entries by name. Node lists them in this order, and the first of two models with one name wins.
+/// A folder's entries in the order Node lists them: the first of two models with one name wins.
+/// That is by name, except on Windows, where Node keeps the order of the disk.
 fn entries(dir: &Path) -> Vec<(String, PathBuf)> {
     let mut out: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten()
         .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).collect();
-    out.sort();
+    if !cfg!(windows) { out.sort(); }
     out
 }
 

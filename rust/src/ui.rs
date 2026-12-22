@@ -1,8 +1,10 @@
 //! Terminal output, the same as lib/ui.js draws it.
 
 use crate::env;
-use std::io::IsTerminal;
-use std::sync::OnceLock;
+use std::io::{IsTerminal, Write};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 fn use_color() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -116,6 +118,43 @@ pub fn tokens(n: f64) -> String {
     if n >= 1048576.0 { format!("{}M", round(n / 1048576.0)) }
     else if n >= 1024.0 { format!("{}K", round(n / 1024.0)) }
     else { n.to_string() }
+}
+
+/// One line that turns while something is busy. Written once where the output is not a terminal.
+pub struct Spinner(Option<(Line, JoinHandle<()>)>);
+/// What it says now; None makes it stop.
+type Line = Arc<Mutex<Option<String>>>;
+
+impl Spinner {
+    pub fn new(label: &str) -> Self {
+        if !std::io::stdout().is_terminal() {
+            println!("  {label}");
+            return Spinner(None);
+        }
+        let frames: &[&str] = if sym().bar == "-" { &["|", "/", "-", "\\"] } else { &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] };
+        let text = Arc::new(Mutex::new(Some(label.to_string())));
+        let shared = text.clone();
+        let turn = std::thread::spawn(move || {
+            for frame in frames.iter().cycle() {
+                let Some(text) = shared.lock().unwrap().clone() else { break };
+                print!("\x1b[2K\x1b[1G  {} {}", accent(frame), trunc(&text, cols() - 6));
+                let _ = std::io::stdout().flush();
+                std::thread::sleep(Duration::from_millis(80));
+            }
+            print!("\x1b[2K\x1b[1G");
+        });
+        Spinner(Some((text, turn)))
+    }
+    pub fn update(&self, next: String) {
+        if let Some((text, _)) = &self.0 { *text.lock().unwrap() = Some(next); }
+    }
+    pub fn stop(self, last: &str) {
+        if let Some((text, turn)) = self.0 {
+            *text.lock().unwrap() = None;
+            let _ = turn.join();
+        }
+        println!("  {last}");
+    }
 }
 
 #[cfg(test)]

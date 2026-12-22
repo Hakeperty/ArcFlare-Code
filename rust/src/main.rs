@@ -4,6 +4,7 @@
 mod engine;
 mod gguf;
 mod models;
+mod serve;
 mod ui;
 
 use serde_json::Value;
@@ -20,6 +21,10 @@ fn main() {
         Some("ls" | "list" | "models") => print(&models::list(&models::discover())),
         Some("ps" | "status") if !lmstudio => print(&engine::status(engine::port(&cfg))),
         Some("stop") if !lmstudio => print(engine::stop_message().as_str()),
+        Some("serve") if !lmstudio => match serve::serve(&cfg, &args) {
+            Some(text) => print(&text),
+            None => node(),
+        },
         _ => node(),
     }
 }
@@ -59,7 +64,7 @@ fn node() -> ! {
     })
 }
 
-fn fail(msg: &str) -> ! {
+pub fn fail(msg: &str) -> ! {
     eprintln!("  {} {msg}", ui::red(ui::sym().fail));
     std::process::exit(1)
 }

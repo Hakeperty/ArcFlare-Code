@@ -1,5 +1,5 @@
 // The Rust version (rust/) against the Node version: the same files and server must give the same output,
-// character for character. Skipped where it is not built: cargo build --release --manifest-path rust/Cargo.toml
+// character for character. Skipped where it is not built: cargo build --release --bins --examples --manifest-path rust/Cargo.toml
 const { test } = require("node:test");
 const assert = require("node:assert");
 const { spawn } = require("node:child_process");
@@ -149,15 +149,70 @@ test("stop never kills a program that only has the old server's number", { skip 
   } finally { other.kill(); }
 });
 
-test("stop ends the server", { skip: skip || (process.platform !== "linux" && "needs a program named llama-server") }, async () => {
-  const exe = put("bin/llama-server", fs.readFileSync("/bin/sleep"));
+// `serve` with a stand-in for llama-server: rust/examples/fake-server.rs, copied under that name.
+const FAKE = path.join(path.dirname(RUST), "examples", "fake-server" + path.extname(RUST));
+const needsFake = { skip: skip || (!fs.existsSync(FAKE) && "the stand-in server is not built (cargo build --examples)") };
+const freePort = () => new Promise((resolve) => {
+  const s = http.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
+});
+const gone = async (pid) => {
+  for (let i = 0; i < 50; i++) { try { process.kill(pid, 0); } catch { return true; } await new Promise((r) => setTimeout(r, 100)); }
+  return false;
+};
+const LOG = path.join(af, "server.log"), RUN = path.join(af, "server.json");
+
+test("serve starts the server, leaves it running, and stop ends it", needsFake, async () => {
+  const exe = put(`bin/llama-server${path.extname(RUST)}`, fs.readFileSync(FAKE));
   fs.chmodSync(exe, 0o755);
-  const p = spawn(exe, ["20"], { stdio: "ignore" });
-  const ended = new Promise((r) => p.on("exit", (_c, signal) => r(signal)));
-  put(".arcflare/server.json", JSON.stringify({ pid: p.pid, exe }));
-  // Without a PATH: it must not need the kill program.
-  assert.match((await run(RUST, ["stop"], { PATH: "/nonexistent" })).out, /stopped/);
-  assert.strictEqual(await ended, "SIGTERM");
+  const port = await freePort();
+  put(".arcflare/config.json", JSON.stringify({ port, llamaServer: path.dirname(exe), memoryProfile: "max", modelsRoot: "/some/models" }));
+  put(".arcflare/models.ini", "version = 1");
+  const seen = [];
+  for (const cmd of [[process.execPath, JS], [RUST]]) {
+    const go = (...args) => run(cmd[0], [...cmd.slice(1), ...args]);
+    fs.rmSync(LOG, { force: true });
+    const first = await go("serve"); // returns, although the server goes on: it holds none of our output
+    const info = JSON.parse(fs.readFileSync(RUN, "utf8"));
+    const again = await go("serve");
+    const restarted = await go("serve", "--restart");
+    const second = JSON.parse(fs.readFileSync(RUN, "utf8"));
+    assert.notStrictEqual(second.pid, info.pid);
+    assert.ok(await gone(info.pid), "the first server is still there");
+    const ps = await go("ps");
+    // On Unix it must not need the kill program.
+    const stopped = await run(cmd[0], [...cmd.slice(1), "stop"], process.platform === "win32" ? {} : { PATH: "/nonexistent" });
+    assert.ok(await gone(second.pid), "stop did not end the server");
+    assert.ok(Math.abs(Date.now() - info.started) < 60000);
+    const plain = (s) => s.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "TIME").replaceAll(String(second.pid), "PID");
+    seen.push({ first, again, restarted, ps: { ...ps, out: plain(ps.out) }, stopped, run: { ...info, pid: 0, started: 0 }, log: plain(fs.readFileSync(LOG, "utf8")) });
+  }
+  assert.deepStrictEqual(seen[1], seen[0]);
+  assert.match(seen[1].first.out, /starting llama-server… 0s\n.*ready on 127\.0\.0\.1:\d+\n.*\/v1\n$/);
+  assert.match(seen[1].log, /models in \/some\/models/);
+  assert.match(seen[1].stopped.out, /stopped/);
+});
+
+test("serve says why it cannot start", needsFake, async () => {
+  put(".arcflare/fail", "");
+  const forgetLog = () => fs.rmSync(LOG, { force: true });
+  const clean = (r) => ({ ...r, out: r.out.replace(/=== \S+/, "=== TIME") });
+  forgetLog();
+  const js = clean(await run(process.execPath, [JS, "serve"]));
+  forgetLog();
+  assert.deepStrictEqual(clean(await run(RUST, ["serve"])), js);
+  assert.strictEqual(js.code, 1);
+  assert.match(js.out, /did not come up[^]*this is why/);
+  fs.rmSync(path.join(af, "fail"));
+  await same(["serve", "--port", "x"]);
+  await same(["serve", "--port"]);
+  for (const [body, who] of [["Ollama is running", /by Ollama/], ["hello", /by another program/]]) {
+    const other = http.createServer((_q, res) => res.end(body));
+    await new Promise((r) => other.listen(0, "127.0.0.1", r));
+    assert.match((await same(["serve", "--port", String(other.address().port)])).err, who);
+    await new Promise((r) => other.close(r));
+  }
+  put(".arcflare/config.json", JSON.stringify({ backend: "cuda" }));
+  assert.match((await same(["serve", "--port", String(await freePort())])).err, /isn't installed/); // the Node version's answer
 });
 
 test("every other command, and LM Studio, goes to the Node version", { skip }, async () => {

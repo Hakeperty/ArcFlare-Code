@@ -1,0 +1,159 @@
+//! `arcflare serve`: start llama-server and leave it running. As in lib/serve.js and lib/engine.js.
+
+use crate::{engine, env, fail, home, models, ui, user_home};
+use serde_json::{json, Value};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const SERVER: &str = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+
+/// The text for the terminal, or None when this is still the Node version's to do: a llama.cpp build has to be
+/// picked by backend, LM Studio's copy is used, or there is none yet and it offers to download one.
+pub fn serve(cfg: &Value, args: &[String]) -> Option<String> {
+    let port = match args.iter().position(|a| a == "--port") {
+        Some(i) => {
+            let given = args.get(i + 1).map_or("", String::as_str);
+            given.parse().ok().filter(|&p: &u16| p > 0).unwrap_or_else(|| fail(&format!("not a port: \"{given}\"")))
+        }
+        None => engine::port(cfg),
+    };
+    let ready = format!("  {} http://127.0.0.1:{port}/v1\n", ui::dim("OpenAI endpoint:"));
+
+    let configured = cfg["llamaServer"].as_str().filter(|s| !s.is_empty());
+    if configured == Some("lmstudio-runtime") || (configured.is_none() && cfg.get("backend").is_some()) { return None; }
+    let exe = find_server(configured)?;
+
+    if engine::healthy(port) {
+        if !args.iter().any(|a| a == "--restart") { return Some(ready); }
+        engine::stop();
+        std::thread::sleep(Duration::from_millis(800));
+    } else if let Some(who) = engine::port_holder(port) {
+        fail(&format!("port {port} is already in use by {who}, so llama-server cannot start on it. Either\n      {}, or\n      \
+            keep both: set \"port\": {} in {}",
+            if who == "Ollama" { "stop Ollama (quit it from its tray or menu bar icon; on Linux: sudo systemctl stop ollama)" } else { "stop that program" },
+            u32::from(port) + 1, home().join("config.json").display()));
+    }
+
+    let log = home().join("server.log");
+    let mut child = start(cfg, &exe, port, &log).unwrap_or_else(|e| fail(&format!("could not start {}: {e}", exe.display())));
+    let spin = ui::Spinner::new("starting llama-server… 0s");
+    let t0 = Instant::now();
+    while !engine::healthy(port) {
+        if !matches!(child.try_wait(), Ok(None)) || t0.elapsed() > Duration::from_secs(600) {
+            spin.stop(&ui::red("✗ llama-server did not come up"));
+            let text = fs::read(&log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            let lines: Vec<&str> = text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+            let tail = lines[lines.len().saturating_sub(25)..].join("\n");
+            if !tail.is_empty() { println!("{}", ui::dim(&tail)); }
+            std::process::exit(1);
+        }
+        spin.update(format!("starting llama-server… {}s", t0.elapsed().as_secs_f64().round()));
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    spin.stop(&format!("{} llama-server ready on {}", ui::green(ui::sym().ok), ui::accent(&format!("127.0.0.1:{port}"))));
+    Some(ready)
+}
+
+/// llama-server: the one that was set, the one on PATH, or one in a usual place.
+fn find_server(configured: Option<&str>) -> Option<PathBuf> {
+    for set in [configured.map(String::from), env("ARCFLARE_LLAMA_SERVER")].into_iter().flatten() {
+        let p = models::resolve(Path::new(&set));
+        if p.is_file() { return Some(p); }
+        if p.join(SERVER).exists() { return Some(p.join(SERVER)); }
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let on_path = std::env::split_paths(&path).filter(|d| d.is_absolute()).map(|d| d.join(SERVER)).find(|p| executable(p));
+    let user = user_home();
+    let usual = ["llamacpp/vulkan", "llamacpp/cuda", "llamacpp/rocm", "llamacpp", "llama.cpp/build/bin"].map(|d| user.join(d));
+    on_path.or_else(|| {
+        usual.into_iter().chain(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from)).map(|d| d.join(SERVER)).find(|p| p.exists())
+    })
+}
+
+fn executable(p: &Path) -> bool {
+    #[cfg(unix)]
+    return fs::metadata(p).is_ok_and(|m| m.is_file() && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0);
+    #[cfg(not(unix))]
+    return p.is_file();
+}
+
+/// Starts it apart from this terminal, writing to server.log, and records it in server.json.
+fn start(cfg: &Value, exe: &Path, port: u16, log: &Path) -> std::io::Result<Child> {
+    // llama-server's own defaults keep 8 GB of prompts and four models in memory.
+    let (cache_mib, models_max, sleep_seconds) = match cfg["memoryProfile"].as_str() {
+        Some("lean") => (512, 1, 300),
+        Some("max") => (8192, 4, -1),
+        _ => (2048, 1, 900),
+    };
+    let mut args: Vec<String> = ["--host", "127.0.0.1", "--port", &port.to_string()].map(String::from).into();
+    let preset = home().join("models.ini");
+    if preset.exists() { args.extend(["--models-preset".into(), preset.to_string_lossy().into_owned()]); }
+    args.extend(["--fit", "on", "--jinja", "--cache-ram", &cache_mib.to_string(), "--models-max", &models_max.to_string(),
+        "--sleep-idle-seconds", &sleep_seconds.to_string()].map(String::from));
+
+    fs::create_dir_all(home())?;
+    let mut out = fs::OpenOptions::new().create(true).append(true).open(log)?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+    writeln!(out, "\n=== {} {} {}", iso(now), exe.display(), args.join(" "))?;
+
+    let mut cmd = Command::new(exe);
+    cmd.args(&args).stdin(Stdio::null()).stdout(out.try_clone()?).stderr(out.try_clone()?);
+    // Where the models are. An LLAMA_CACHE that is set already goes along by itself.
+    if env("LLAMA_CACHE").is_none() {
+        let root = cfg["modelsRoot"].as_str().filter(|r| !r.is_empty()).map(PathBuf::from).or_else(|| models::roots().into_iter().next());
+        if let Some(root) = root { cmd.env("LLAMA_CACHE", root); }
+    }
+    detach(&mut cmd);
+    let child = cmd.spawn().inspect_err(|e| { let _ = writeln!(out, "could not start {}: {e}", exe.display()); })?;
+    let run = json!({ "pid": child.id(), "port": port, "exe": exe.to_string_lossy(), "args": args, "log": log.to_string_lossy(), "started": now });
+    fs::write(home().join("server.json"), serde_json::to_string_pretty(&run)?)?;
+    Ok(child)
+}
+
+/// Its own session, so that closing the terminal or Ctrl-C does not end the server.
+#[cfg(unix)]
+fn detach(cmd: &mut Command) {
+    // SAFETY: setsid is one system call, which is allowed between fork and exec.
+    unsafe { std::os::unix::process::CommandExt::pre_exec(cmd, || { rustix::process::setsid()?; Ok(()) }); }
+}
+
+#[cfg(windows)]
+fn detach(cmd: &mut Command) {
+    extern "system" {
+        fn GetStdHandle(which: u32) -> *mut std::ffi::c_void;
+        fn SetHandleInformation(handle: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
+    }
+    // Otherwise the server also gets this program's own output, and `arcflare serve | more` never ends.
+    // SAFETY: both calls take any value; a bad handle only makes the second one fail. 1 is HANDLE_FLAG_INHERIT.
+    for which in [-10i32, -11, -12] { unsafe { SetHandleInformation(GetStdHandle(which as u32), 1, 0); } }
+    // CREATE_NEW_PROCESS_GROUP and CREATE_NO_WINDOW
+    std::os::windows::process::CommandExt::creation_flags(cmd, 0x200 | 0x0800_0000);
+}
+
+/// Milliseconds since 1970 -> "2026-12-22T00:45:12.173Z"
+fn iso(ms: u64) -> String {
+    let (day, s) = (ms / 86_400_000, ms / 1000 % 86_400);
+    // Howard Hinnant's days-to-date method: years start in March, so that the leap day comes last.
+    let z = day + 719_468;
+    let doe = z % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + z / 146_097 * 400 + u64::from(month <= 2);
+    format!("{year:04}-{month:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z", doy - (153 * mp + 2) / 5 + 1, s / 3600, s / 60 % 60, s % 60, ms % 1000)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dates_are_written_as_javascript_does() {
+        assert_eq!(super::iso(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(super::iso(1_709_210_096_007), "2024-02-29T12:34:56.007Z");
+        assert_eq!(super::iso(1_798_761_599_999), "2026-12-31T23:59:59.999Z");
+        assert_eq!(super::iso(1_798_761_600_000), "2027-01-01T00:00:00.000Z");
+    }
+}

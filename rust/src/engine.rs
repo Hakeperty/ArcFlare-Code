@@ -12,15 +12,32 @@ pub fn port(cfg: &Value) -> u16 {
     cfg["port"].as_u64().and_then(|p| u16::try_from(p).ok()).filter(|&p| p > 0).unwrap_or(11434)
 }
 
-/// GET a JSON page from the local server; None on any failure.
+/// The whole reply of the local server, with its head.
 /// HTTP/1.0, so the reply ends when the server closes it.
-fn get(port: u16, route: &str, timeout: Duration) -> Option<Value> {
-    let mut s = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), timeout).ok()?;
-    s.set_read_timeout(Some(timeout)).ok()?;
-    s.set_write_timeout(Some(timeout)).ok()?;
-    write!(s, "GET {route} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").ok()?;
+fn fetch(port: u16, route: &str, timeout: Duration) -> std::io::Result<Vec<u8>> {
+    // Windows tries a closed port for two seconds before it says so.
+    let mut s = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), timeout.max(Duration::from_secs(4)))?;
+    s.set_read_timeout(Some(timeout))?;
+    s.set_write_timeout(Some(timeout))?;
+    // In one piece: write! on a socket sends every part by itself, and a server may answer and close after the first.
+    s.write_all(format!("GET {route} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes())?;
     let mut reply = Vec::new();
-    s.read_to_end(&mut reply).ok()?;
+    s.read_to_end(&mut reply)?;
+    Ok(reply)
+}
+
+/// Who answers on this port, if anyone. Only a refused connection means that it is free.
+pub fn port_holder(port: u16) -> Option<&'static str> {
+    match fetch(port, "/", Duration::from_millis(1500)) {
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => None,
+        Ok(reply) if String::from_utf8_lossy(&reply).to_lowercase().contains("ollama") => Some("Ollama"),
+        _ => Some("another program"),
+    }
+}
+
+/// A JSON page from the local server; None on any failure.
+fn get(port: u16, route: &str, timeout: Duration) -> Option<Value> {
+    let reply = fetch(port, route, timeout).ok()?;
     let split = reply.windows(4).position(|w| w == b"\r\n\r\n")?;
     let head = std::str::from_utf8(&reply[..split]).ok()?.to_lowercase();
     let status: u16 = head.split(' ').nth(1)?.parse().ok()?;
@@ -44,7 +61,7 @@ fn unchunk(mut b: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-fn healthy(port: u16) -> bool {
+pub fn healthy(port: u16) -> bool {
     get(port, "/health", Duration::from_millis(1500)).is_some_and(|h| h["status"] == "ok" || h["status"] == "no slot available")
 }
 
@@ -78,7 +95,7 @@ fn owns(pid: u64, exe: &str) -> bool {
     else { !out.is_empty() && exe.starts_with(out.rsplit('/').next().unwrap_or("")) }
 }
 
-fn stop() -> bool {
+pub fn stop() -> bool {
     let file = home().join("server.json");
     let run = read_json(&file);
     let Some(pid) = run["pid"].as_u64().filter(|&p| p > 0) else { return false };
