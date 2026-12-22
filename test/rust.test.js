@@ -448,7 +448,11 @@ test("an Arc runs on the same model with the same instructions and settings", { 
 
     // What the site changed, and an Arc that only the site has.
     sent([{ id: "arc-code", name: "Arc Code Two", prompt: " Better. ", sampling: { temperature: 0.25, min_p: 0 }, bases: [{ slug: "m", ref: "me/Mine-7B-GGUF:Q8_0", gb: 5, license: "MIT" }] },
-      { id: "arc-new", name: "Arc New", side: "standard", prompt: "New.", bases: [{ slug: "m", ref: "me/Mine-7B-GGUF", gb: 5, license: "MIT" }] }, { id: "arc-half", name: "Arc Half" }]);
+      { id: "arc-new", name: "Arc New", side: "standard", prompt: "New.", bases: [{ slug: "m", ref: "me/Mine-7B-GGUF", gb: 5, license: "MIT" }] }, { id: "arc-half", name: "Arc Half" },
+      ...["First.", "Last."].map((prompt) => ({ id: "arc-twice", name: "Arc Twice", side: "standard", prompt, bases: [{ slug: "m", ref: "me/Mine-7B-GGUF", gb: 5, license: "MIT" }] })),
+      { id: "arc-blank", name: "", side: "standard", prompt: "x", bases: [{ slug: "m", ref: "me/Mine-7B-GGUF", gb: 5, license: "MIT" }] }]);
+    assert.match((await both("arc-twice", "q")).messages[0].content, /^Last\./);
+    assert.match((await same(["run", "arc-blank", "q"])).err, /no Arc named/);
     assert.match((await both("ARC-CODE", "q")).messages[0].content, /^Better\.\n\nThis is a plain/);
     assert.match((await both("arc-new", "q")).messages[0].content, /^New\./);
     assert.match((await same(["run", "arc-half", "q"])).err, /no Arc named/);
@@ -501,7 +505,9 @@ test("an Arc runs on the same model with the same instructions and settings", { 
         const seen = [];
         for (const [cmd, ...pre] of [[process.execPath, JS], [RUST]]) {
           before(); calls = 0; asked = [];
+          const t0 = Date.now();
           assert.strictEqual((await run(cmd, [...pre, "run", "arc-code", "q"], extra)).out, "ok\n");
+          assert.ok(Date.now() - t0 < 30000, "it waited too long");
           assert.ok(calls, "the site was not asked");
           assert.ok(asked[0].messages[0].content.startsWith(start), asked[0].messages[0].content.slice(0, 40));
           seen.push(fs.existsSync(DAT) && kept());

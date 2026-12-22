@@ -130,7 +130,11 @@ fn all(sent: &Value, own: Vec<Arc>) -> Vec<Arc> {
         Some(a["bases"].as_array()?.iter().filter_map(|b| Some(Base { ref_: b["ref"].as_str()?.into(), gb: b["gb"].as_f64()?, local: false })).collect())
     };
     let text = |a: &Value, key: &str| a[key].as_str().map(String::from);
-    let mut left: Vec<&Value> = sent["arcs"].as_array().into_iter().flatten().collect();
+    let mut left: Vec<&Value> = vec![];
+    for a in sent["arcs"].as_array().into_iter().flatten() {
+        // Of two with one name the last counts.
+        match left.iter_mut().find(|b| b["id"] == a["id"]) { Some(b) => *b = a, None => left.push(a) }
+    }
     let mut out: Vec<Arc> = BUILTIN.iter().filter_map(|(id, file)| from_file(id, file, false)).collect();
     for arc in &mut out {
         let Some(i) = left.iter().position(|a| a["id"] == arc.id.as_str()) else { continue };
@@ -141,7 +145,7 @@ fn all(sent: &Value, own: Vec<Arc>) -> Vec<Arc> {
         if let Some(s) = a["sampling"].as_object() { arc.sampling = s.clone(); }
     }
     // One that only the site knows, once it says everything that an Arc needs.
-    out.extend(left.into_iter().filter(|a| a["side"].is_string()).filter_map(|a| Some(Arc { id: text(a, "id")?, name: text(a, "name")?, prompt: text(a, "prompt")?,
+    out.extend(left.into_iter().filter(|a| a["side"].is_string()).filter_map(|a| Some(Arc { id: text(a, "id")?, name: text(a, "name").filter(|n| !n.is_empty())?, prompt: text(a, "prompt")?,
         bases: bases(a)?, sampling: a["sampling"].as_object().cloned().unwrap_or_default(), custom: false })));
     for mine in own { if !out.iter().any(|a| a.id == mine.id) { out.push(mine); } }
     out

@@ -27,7 +27,8 @@ Known differences:
   current folder.
 - The chat does not do `/rc`, `/update` and `/report` itself: it says which command does. It does not mention a new ArcFlare
   version when it starts. With `--rc` or another option after the model it is the Node version's chat.
-- The Node version says how to get an Arc's model when it is not here. `arcs`, `create` and `show` are still the Node version's.
+- The Node version says how to get an Arc's model when it is not here. It then asks the site once more when the site did not answer, which
+  can take four seconds longer. `arcs`, `create` and `show` are still the Node version's.
 - A `PARAMETER` in a Modelfile has to be a plain number: the Node version also takes `0x10`.
 - `pull` with a name that is no Hugging Face repo is the Node version's: it looks for it in the hub.
 - `pull`, and fetching the instructions of the Arcs, use the proxy in `HTTPS_PROXY`. `NODE_EXTRA_CA_CERTS` takes the place of the built-in list of certificates, where Node adds to
