@@ -98,7 +98,7 @@ fn fetch(want: &str, cache: &Path, spin: &ui::Spinner) -> Result<(String, Vec<Pa
     let folder = cache.join(format!("models--{}", repo.replace('/', "--")));
     let dir = folder.join("snapshots").join(sha);
     for f in &files {
-        if f.name.split(['/', '\\']).any(|p| p == "..") || (cfg!(windows) && f.name.contains(':')) {
+        if leaves(f.name, cfg!(windows)) {
             return Err(format!("refusing a file name that leaves the model folder: {}", f.name));
         }
     }
@@ -121,6 +121,11 @@ fn fetch(want: &str, cache: &Path, spin: &ui::Spinner) -> Result<(String, Vec<Pa
     }
     let quant = if tag.is_empty() { String::new() } else { ui::dim(&format!(":{tag}")) };
     Ok((ui::accent(repo) + &quant, out, new))
+}
+
+/// Windows also takes `\\` for a slash, and with `C:` or a `\\` in front a name replaces the folder that it is joined to.
+fn leaves(name: &str, windows: bool) -> bool {
+    name.split(['/', '\\']).any(|p| p == "..") || (windows && name.contains(['\\', ':']))
 }
 
 /// As encodeURIComponent, with the slashes kept.
@@ -187,4 +192,14 @@ fn quant(name: &str) -> Option<&str> {
         let number = q.strip_prefix('i').unwrap_or(q).strip_prefix('q').is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
         ["bf16", "f16", "f32"].contains(&q) || ((number || q.starts_with("mxfp4")) && q.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn no_name_leaves_the_model_folder() {
+        for name in ["../x.gguf", "a/../../x.gguf", "a\\..\\x.gguf"] { assert!(super::leaves(name, false) && super::leaves(name, true), "{name}"); }
+        for name in ["\\x.gguf", "\\\\host\\share\\x.gguf", "C:x.gguf", "a/C:/x.gguf"] { assert!(super::leaves(name, true), "{name}"); }
+        assert!(!super::leaves("a/..b/x..gguf", true));
+    }
 }

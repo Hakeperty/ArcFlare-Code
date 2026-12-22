@@ -33,7 +33,8 @@ Known differences:
 - A `PARAMETER` in a Modelfile has to be a plain number: the Node version also takes `0x10`.
 - `pull` with a name that is no Hugging Face repo is the Node version's: it looks for it in the hub.
 - `pull` uses the proxy in `HTTPS_PROXY`. `NODE_EXTRA_CA_CERTS` takes the place of the built-in list of certificates, where Node adds to
-  it. When a connection fails, the words are the system's own.
+  it. When a connection fails, the words are the system's own. A redirect to an address without a `/` in front is refused, and on Windows
+  so is a file name with a `\`.
 - Lines that are piped into the chat all at once each get an answer; the Node version only answers the first.
 
 ## Build and test
