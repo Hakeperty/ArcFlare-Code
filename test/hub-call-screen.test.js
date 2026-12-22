@@ -30,7 +30,7 @@ const FAKE_APP = () => {
 
 /**
  * A hub with one owner account and calls, and a signed-in phone-sized page on it.
- * before(calls) runs before the page opens; beforeLogin(page) runs before it loads; app: the page is given the app's player; clock: page.clock is installed.
+ * before(calls, questions) runs before the page opens; beforeLogin(page) runs before it loads; app: the page is given the app's player; clock: page.clock is installed.
  */
 async function phone(t, { before, app, clock, beforeLogin, settings } = {}) {
   const { AuthStore } = require("../lib/hub/auth");
@@ -43,8 +43,8 @@ async function phone(t, { before, app, clock, beforeLogin, settings } = {}) {
   auth.createAccount("owner", PASS);
   const supervisor = new Supervisor({ dir, roots: [dir], backend: async () => ({ port: 1, model: "m", nCtx: 4096, modelRef: "r" }), makeAgent: () => ({}) });
   const calls = new CallBox({ dir: path.join(dir, "calls"), synth: async (text, file) => { fs.writeFileSync(file, "RIFF" + text); return true; } });
-  if (before) await before(calls);
   const questions = new L.QuestionBox();
+  if (before) await before(calls, questions);
   const hub = createHubServer({ auth, supervisor, config: { roots: [dir] }, settings, local: { token: L.ensureToken(dir), questions, calls, api: async () => {} } });
   const { port } = await hub.listen({ port: 0, host: "127.0.0.1" });
   const browser = await pw.chromium.launch();
@@ -461,6 +461,46 @@ test("a question covered by a call comes back when the call ends", { skip }, asy
 });
 
 // The call list asked for at sign-in can answer after a call has rung: that answer (no call) must not close the ringing call.
+// The page asked for the open call and question, and both started before its event stream was open: nothing told it.
+test("a call and a question that start while the page is still connecting are shown", { skip }, async (t) => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const { page, calls, questions } = await phone(t, {
+    beforeLogin: (p) => p.route("**/api/events", async (route) => { await gate; await route.continue(); }),
+  });
+  await new Promise((r) => setTimeout(r, 500));   // the page has its answers: no call, no question
+  questions.ask({ question: "Which branch?", from: "Codex" });
+  calls.start({ say: "Quick question.", from: "Codex" });
+  release();
+  await page.locator("#call-ringing").waitFor({ state: "visible", timeout: 5000 });
+  await page.click("#call-decline");
+  await page.locator("#question-text", { hasText: "Which branch?" }).waitFor({ timeout: 5000 });
+});
+
+test("a question answered while the list of questions is on its way does not come back", { skip }, async (t) => {
+  let release, held = 0;
+  const gate = new Promise((r) => { release = r; });
+  const { page, questions } = await phone(t, {
+    beforeLogin: (p) => p.route("**/api/questions", async (route) => { const res = await route.fetch(); held++; await gate; await route.fulfill({ response: res }); }),
+    before: (_calls, q) => { q.ask({ question: "Which branch?", from: "Codex" }); },
+  });
+  await until(() => held > 0, "the page did not ask for the questions");
+  questions.answer(questions.pending()[0].id, "main");
+  await new Promise((r) => setTimeout(r, 300));   // the page has heard that it is answered
+  release();
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!(await page.isVisible("#sheet-question")), "an answered question was shown again");
+});
+
+test("a question answered elsewhere while the phone was not connected goes away", { skip }, async (t) => {
+  const { page, questions } = await phone(t);
+  questions.ask({ question: "Which branch?", from: "Codex" });
+  await page.locator("#question-text", { hasText: "Which branch?" }).waitFor();
+  await page.evaluate(() => { const s = state.streams.dash; s.es.close(); s.es.onerror(); });   // it connects again after a second
+  questions.answer(questions.pending()[0].id, "main");
+  await page.locator("#sheet-question").waitFor({ state: "hidden", timeout: 8000 });
+});
+
 test("a call that rings while the list of calls is on its way is not shown as missed", { skip }, async (t) => {
   let release;
   const gate = new Promise((r) => { release = r; });
