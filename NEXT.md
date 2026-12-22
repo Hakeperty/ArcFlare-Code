@@ -14,6 +14,12 @@ Still to do: a run with llama-quantize (Q4_K_M), a larger model on a GPU, and ho
 Studio's private settings and that LM Studio's App Terms allow integration only "through Company published interfaces".
 If LM Studio objects, remove it together with its post and its row on the commands page.
 
+## Moving to Rust
+
+The owner asked for this on 2026-12-22, in steps, on the working branch. The plan, what is done and how to test it are in
+`rust/README.md`. The desktop app loads this repo's JavaScript directly in 19 places, so it stays on the Node version until
+the Rust one has proven itself.
+
 ## 2. Not tried on real hardware
 
 `arcflare gen image` with the real FLUX.1 schnell (it ran here with a tiny test model only, because the weights need a

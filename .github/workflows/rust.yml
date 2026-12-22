@@ -1,0 +1,33 @@
+# The Rust version (rust/) must give the same output as the Node version on all three systems.
+name: rust
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &paths ["rust/**", "test/rust.test.js", "bin/**", "lib/**", ".github/workflows/rust.yml"]
+  push:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo build --release --locked --manifest-path rust/Cargo.toml
+      - run: cargo test --locked --manifest-path rust/Cargo.toml
+      - run: node --test test/rust.test.js
