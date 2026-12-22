@@ -1767,6 +1767,16 @@ function shopLine(m, freeGb) {
     `${c.dim(m.vram.padEnd(9))} ${FIT_MARK[f]()}${nc}`;
 }
 
+/** For a name that is in the hub but not on this computer: the command that gets it, or "". */
+async function hubHint(cfg, name) {
+  const hub = require("../lib/hub");
+  let m;
+  try { m = name && hub.bySlug((await hub.load({ cfg })).data.models, name); } catch { return ""; }
+  const plan = m ? hub.installPlan(m) : { kind: "none" };
+  if (plan.kind === "none") return "";
+  return ` — ${m.name} is in the hub: arcflare ${plan.argv.join(" ")}${plan.use ? `, then ${plan.use}` : ""}`;
+}
+
 function shopDetail(m, freeGb, url) {
   const hub = require("../lib/hub");
   const plan = hub.installPlan(m);
@@ -2223,7 +2233,7 @@ async function main() {
       const got = await arcFor(cfg, argv);
       const want = argv.slice(1).find((x) => !x.startsWith("-"));
       const m = got && (got.named || !want) ? arcModel(got.arc, all, cfg) : models.resolve(all, want);
-      if (!m) die(`no model matching "${want || ""}"`);
+      if (!m) die(`no model matching "${want || ""}"${await hubHint(cfg, want)}`);
       const budget = await planningBudget(cfg);
       const { best } = contextChoices(m, budget);
       const { port, servedId: id, failed, error } = await prepareModel(cfg, m, best.ctx, best.cacheType);
@@ -2299,6 +2309,8 @@ async function main() {
       // written in the same cache layout llama.cpp's -hf uses. Models go where
       // existing ones already are, else llama.cpp's default cache folder.
       // Abliterated builds: say what they are and ask first (also when the shop installs one through here).
+      const hint = ref.includes("/") ? "" : await hubHint(cfg, ref);
+      if (hint) die(`"${ref}" is not a Hugging Face repo${hint}`);
       const hubmod = require("../lib/hub");
       if (hubmod.uncensoredRef(ref) && !argv.includes("--accept-uncensored") && process.env.ARCFLARE_ACCEPT_UNCENSORED !== "1") {
         console.log("");

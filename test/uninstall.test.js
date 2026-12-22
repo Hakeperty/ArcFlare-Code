@@ -160,3 +160,12 @@ test("search ranks name hits first and needs every word", () => {
   assert.deepStrictEqual(hub.search(models, "coder").map((m) => m.slug), ["qwen3-coder", "devstral"]);
   assert.deepStrictEqual(hub.search(models, "code mistral").map((m) => m.slug), ["devstral"]);
 });
+
+test("run and pull name the command for a model that is in the hub, also without internet", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "af-hint-"));
+  const cli = (...a) => require("node:child_process").spawnSync(process.execPath, [path.join(__dirname, "..", "bin", "arcflare.js"), ...a],
+    { encoding: "utf8", env: { ...process.env, NO_COLOR: "1", HOME: home, USERPROFILE: home, ARCFLARE_HOME: home, ARCFLARE_HUB: "http://127.0.0.1:9" } }).stderr;
+  assert.match(cli("run", "flux.1-schnell"), /in the hub: arcflare gen setup flux\.1-schnell, then arcflare gen image/);
+  assert.match(cli("pull", "kokoro"), /in the hub: arcflare gen setup kokoro/);
+  assert.match(cli("run", "no-such-model"), /no model matching "no-such-model"\n/);
+});
