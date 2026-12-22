@@ -429,7 +429,9 @@ test("an Arc runs on the same model with the same instructions and settings", { 
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   const cfg = (extra) => put(".arcflare/config.json", JSON.stringify({ port: srv.address().port, hub: hub + "/", ...extra }));
-  const both = async (...args) => { asked = []; await same(["run", ...args]); assert.strictEqual(asked.length, 2, args.join(" ")); assert.deepStrictEqual(asked[1], asked[0], args.join(" ")); return asked[1]; };
+  // Only Node.js on the PATH: on Windows, asking PowerShell what the card uses takes seconds in each of these runs. The next test does ask it.
+  const extra = process.platform === "win32" ? { PATH: path.dirname(process.execPath) } : {};
+  const both = async (...args) => { asked = []; await same(["run", ...args], { extra }); assert.strictEqual(asked.length, 2, args.join(" ")); assert.deepStrictEqual(asked[1], asked[0], args.join(" ")); return asked[1]; };
   try {
     cfg();
     for (const a of list) assert.match((await both(a.id, "q")).messages[0].content, new RegExp(`you are ${a.name}, ArcFlare's`));
