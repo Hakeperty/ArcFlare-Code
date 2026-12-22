@@ -502,16 +502,18 @@ test("a question answered elsewhere while the phone was not connected goes away"
 });
 
 test("a call that rings while the list of calls is on its way is not shown as missed", { skip }, async (t) => {
-  let release;
-  const gate = new Promise((r) => { release = r; });
+  let release, read;
+  const gate = new Promise((r) => { release = r; }), wasRead = new Promise((r) => { read = r; });
   const { page, calls } = await phone(t, {
     beforeLogin: (p) => p.route("**/api/calls", async (route) => {
       if (route.request().method() !== "GET") return route.continue();
       const res = await route.fetch();   // the hub's answer is read now, and handed over after the call has started
+      read();
       await gate;
       await route.fulfill({ response: res });
     }),
   });
+  await wasRead;   // on a busy machine the page may still be connecting: a call before this would be in the list that is held back
   calls.start({ say: "Quick question.", from: "Codex" });
   await page.locator("#call-ringing").waitFor({ state: "visible" });
   release();
