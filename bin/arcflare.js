@@ -2948,7 +2948,7 @@ async function main() {
         saveConfig({ ...cfg, engine: kind, [e.setting]: set });
         console.log(`  ${c.green(ui.sym.ok)} engine set to ${c.accent(e.name)} ${c.dim(exe || "")}`);
         console.log(`  ${c.dim(`It runs ${e.takes} files, on ${e.needs}.`)}`);
-        if (kind === "strata") console.log(`  ${c.dim("A first start can download Strata's own files for your card and the model.")}`);
+        if (kind === "strata") console.log(`  ${c.dim("A first start can download Strata's own files for your card and the model, without asking.")}`);
         if (!exe) console.log(`  ${c.red(ui.sym.fail)} ${c.dim(`${kind} not found. Install it from ${e.url}, or say where it is: arcflare engine ${kind} --path <path>`)}`);
         console.log(`  ${c.dim("back to llama.cpp:")} ${c.accent("arcflare engine llamacpp")}`);
         return;
