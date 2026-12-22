@@ -50,6 +50,8 @@ pub fn bring_up(cfg: &Value, exe: &Path, port: u16, restart: bool, tick: &mut dy
         // A server that ArcFlare did not start is not ArcFlare's to stop: it stays, as in the Node version.
         if engine::healthy(port) { tick(0.0); return Ok(()); }
     } else if let Some(who) = engine::port_holder(port) {
+        // It may be ArcFlare's own server that began to listen between the two questions: serve ran twice at once.
+        if engine::healthy(port) { return Ok(()); }
         return Err(down(format!("port {port} is already in use by {who}, so llama-server cannot start on it. Either\n      {}, or\n      \
             keep both: set \"port\": {} in {}",
             if who == "Ollama" { "stop Ollama (quit it from its tray or menu bar icon; on Linux: sudo systemctl stop ollama)" } else { "stop that program" },

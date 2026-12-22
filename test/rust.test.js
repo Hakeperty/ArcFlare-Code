@@ -206,6 +206,15 @@ test("serve does not claim a server it did not start", needsFake, async () => {
   } finally { theirs.kill(); }
   await gone(theirs.pid);
 
+  // One that begins to answer just after serve asked is not "another program".
+  let asked = 0;
+  const late = http.createServer((_q, res) => { res.statusCode = asked++ ? 200 : 503; res.end('{"status":"ok"}'); });
+  await new Promise((r) => late.listen(port, "127.0.0.1", r));
+  const second = await run(RUST, ["serve"]);
+  late.closeAllConnections();
+  await new Promise((r) => late.close(r));
+  assert.strictEqual(second.code, 0, second.err);
+
   // Twice at once: one gets the port, and that is the one that stop ends.
   for (let i = 0; i < 5; i++) {
     const two = await Promise.all([run(RUST, ["serve"]), run(RUST, ["serve"])]);
