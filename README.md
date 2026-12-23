@@ -137,6 +137,7 @@ arcflare doctor
 | `arcflare rc` | Remote control: QR code, key and relay (`/rc` inside a session; `arcflare rc qr` for just the code) |
 | `arcflare update` | Show what's new and install it (`--check`, `--yes`, `--pack`, `--from <tgz\|dir>` offline) |
 | `arcflare rust` | Download the Rust version of this release, to try beside this one; `arcflare rust remove` deletes it ([what it does](rust/README.md)) |
+| `arcflare arcproof` | Get the compiler of [ArcProof](#arcproof-first), or update it; `arcflare arcproof status` says what is here, `arcflare arcproof remove` deletes it |
 | `arcflare harness update [id]` | Update Codex, OpenCode, Hermes, the DeepSeek agents and Claude Code with their own updaters (default: all installed) |
 | `arcflare report` | Send a bug, complaint or idea to [arcflare.net/report](https://arcflare.net/report) (`--title`, `--body`, `--kind`); `/report` in a session |
 | `arcflare mcp logout <server\|--all>` | Delete stored OAuth tokens for hosted MCP servers |
@@ -258,6 +259,23 @@ Your instructions are used exactly as written, and `arcflare show` prints them.
 ArcProof is ArcFlare's own language: a program compiles only when what it promises is proven for every input. When its compiler is on
 your computer (in `~/.arcflare/arcproof`, which also has its documentation), the models write new programs in it, unless you name another
 language, your project is written in one, or ArcProof cannot do the task yet. Without the compiler nothing changes.
+
+```bash
+arcflare arcproof           # get it, or update it
+arcflare arcproof status    # what is here
+arcflare arcproof remove    # delete it again
+```
+
+This downloads two files, together less than 1 MB, from the [releases of ArcProof](https://github.com/Hakeperty/ArcProof/releases) on GitHub: the
+compiler, and its guide, library and licence. ArcProof is free to use, under [its own licence](https://github.com/Hakeperty/ArcProof/blob/main/LICENSE).
+There is a compiler for Linux on x86-64. On another system the command says so, and starts to work when a release has one.
+
+- Nothing is downloaded before you ask for it once. After that, `arcflare update` updates ArcProof too, and the line about updates tells you
+  when there is a new one.
+- Both files must have the size and the SHA-256 checksum that GitHub gives for them. Then the new compiler has to prove a small right program
+  and refuse a wrong one. Only then does it take the place of the old one. When anything fails, the old one stays.
+- Your own files in `~/.arcflare/arcproof` are never deleted, also not by `remove`. If one is where a new file has to go, it moves to a folder
+  `before-<time>` beside it. A compiler that you put there yourself stays until you run `arcflare arcproof`.
 
 | Model | What it is told |
 | --- | --- |
@@ -1252,6 +1270,9 @@ arcflare update --from arcflare-1.1.0.tgz    # on the offline one
 before installing, because `npm install -g <folder>` links rather than copies,
 and the link breaks when the stick comes out. `arcflare update --off` or
 `ARCFLARE_NO_UPDATE_CHECK=1` turns the checks off.
+
+If you have installed [ArcProof](#arcproof-first), the same check looks for a new version of it, and `arcflare update` and `/update --yes`
+install that too. `--from` does not: it uses no network.
 
 ## Security
 

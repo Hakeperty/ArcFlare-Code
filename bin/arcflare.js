@@ -829,6 +829,7 @@ const HELP_GROUPS = [
     ["arcflare doctor", "", "check engine, GPU and harnesses"],
     ["arcflare update", "", "install the latest (--check, --yes, --from, --pack)"],
     ["arcflare rust", "[remove]", "download the Rust version, to try beside this one"],
+    ["arcflare arcproof", "[status|remove]", "get or update the compiler of ArcProof"],
     ["arcflare report", "", "send a bug, complaint or idea"],
     ["arcflare uninstall", "", "wipe ArcFlare (--dry-run to look, --models too)"],
     ["arcflare path", "", "print the ArcFlare home directory"],
@@ -1599,8 +1600,59 @@ async function rustCommand(argv) {
   }
 }
 
+/** arcflare arcproof: install or update the compiler of ArcProof. arcflare arcproof status only looks, and remove deletes it. */
+async function arcproofCommand(argv) {
+  const ap = require("../lib/arcproof-install");
+  if (argv[1] === "remove") {
+    try {
+      const kept = ap.remove();
+      console.log(`  ${c.green(ui.sym.ok)} ArcProof is removed`);
+      if (kept.length) console.log(`  ${c.dim(`you had changed these, so they are still there: ${kept.join(", ")}`)}`);
+    } catch (e) { die(e.message); }
+    return;
+  }
+  const st = ap.status();
+  if (argv[1] === "status") {
+    if (!st.installed) return console.log(`  ArcProof is not installed ${c.dim("· arcflare arcproof gets it")}`);
+    return console.log(`  ArcProof ${st.version || "is here, put there by hand, so its version is not known"} ${c.dim(st.compiler)}`);
+  }
+  if (argv[1]) die("usage: arcflare arcproof, arcflare arcproof status, or arcflare arcproof remove");
+  if (!st.installed) console.log(`  ${c.dim(`ArcProof is ArcFlare's own language. This gets its compiler and its guide from ${ap.SOURCE.page}`)}`);
+  await installArcproof(ap);
+}
+
+async function installArcproof(ap) {
+  const dl = require("../lib/download");
+  const spin = ui.spinner("looking for the newest ArcProof");
+  let step = "";
+  try {
+    const r = await ap.install({
+      onStep: (t) => { step = t; spin.update(t); },
+      onProgress: (p) => spin.update(`${step}  ${dl.progressText(p, ui.fmtBytes)}`),
+    });
+    spin.stop(`${c.green(ui.sym.ok)} ArcProof ${r.version} ${!r.changed ? "is here, and it is the newest" : r.before.version ? `is installed (it was ${r.before.version})` : "is installed"}`);
+    if (r.kept) console.log(`  ${c.dim("your own files that were in its place are now in")} ${r.kept}`);
+    if (r.changed && !r.before.installed) console.log(`  ${c.dim("The models now write new programs in it. To switch that off:")} arcflare skills off arcproof`);
+  } catch (e) {
+    spin.stop(`${c.red(ui.sym.fail)} ${e.message}`);
+    process.exitCode = 1;
+  }
+}
+
+/** The part of `arcflare update` for ArcProof: only when it is here already. */
+async function updateArcproof(ap) {
+  const st = ap.status();
+  if (!st.installed) return;
+  try {
+    const rel = await ap.latest();
+    if (ap.isNewer(rel, st)) return await installArcproof(ap);
+    if (st.byHand && rel && rel.program) console.log(`  ${c.dim(`ArcProof ${rel.version} is out. Yours was put there by hand, so it stays. To change to the release:`)} arcflare arcproof`);
+  } catch (e) { console.log(`  ${c.dim(`ArcProof: ${e.message}`)}`); }
+}
+
 async function updateCommand(cfg, argv) {
   const upd = require("../lib/update");
+  const arcproof = require("../lib/arcproof-install"); // now, because an update changes the files on disk
 
   // The detached background check: no output, ever — nobody is reading it.
   if (argv.includes("--check-quiet")) {
@@ -1631,6 +1683,9 @@ async function updateCommand(cfg, argv) {
     spin.stop(rec.available
       ? `${c.accent("↑")} update available: ${upd.compareVersions(rec.latest, VERSION) > 0 ? `${VERSION} → ${rec.latest}` : "new commits on main"} · arcflare update`
       : `${c.green(ui.sym.ok)} up to date (${VERSION})`);
+    const st = arcproof.status();
+    if (rec.arcproof && st.byHand) console.log(`  ArcProof ${rec.arcproof.latest} is out ${c.dim("· yours was put there by hand · arcflare arcproof changes to the release")}`);
+    else if (rec.arcproof && upd.compareVersions(rec.arcproof.latest, st.version) > 0) console.log(`  ${c.accent("↑")} ArcProof ${st.version} → ${rec.arcproof.latest} · arcflare update`);
     return;
   }
 
@@ -1663,6 +1718,7 @@ async function updateCommand(cfg, argv) {
     return;
   }
   console.log(`  ${c.green(ui.sym.ok)} ${r.message}\n`);
+  if (!from) await updateArcproof(arcproof);
   if (fs.existsSync(require("../lib/rust").program())) console.log(`  ${c.dim("The Rust version is still the one from before. For the new one:")} arcflare rust\n`);
 }
 
@@ -2814,6 +2870,8 @@ async function main() {
       return updateCommand(cfg, argv);
     case "rust":
       return rustCommand(argv);
+    case "arcproof":
+      return arcproofCommand(argv);
 
     case "arcs":
     case "arc":

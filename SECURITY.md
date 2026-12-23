@@ -56,6 +56,11 @@ installs. `arcflare update`:
 - uses another source only when you name it (`--source owner/repo` or
   `ARCFLARE_UPDATE_SOURCE`), and says so every time.
 
+**ArcProof** (`lib/arcproof-install.js`). `arcflare arcproof` downloads a compiler, which is a program, from the releases of
+`Hakeperty/ArcProof`, only after you asked for it once. The size and the SHA-256 checksum come from GitHub too, so they show that a
+download is complete and was not changed on the way. They do not help when the release itself is bad, or the GitHub account is taken over.
+Its texts are taken only under expected names, inside `~/.arcflare/arcproof`.
+
 This trusts GitHub and the repository's maintainers. There are no signed
 releases yet. If that is not enough for you, read the commits it lists, or
 update offline from a copy you reviewed (`--from`).
