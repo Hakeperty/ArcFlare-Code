@@ -8,6 +8,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
+// Not this machine's own: an ArcProof compiler that is installed there adds its guide to every chat.
+process.env.ARCFLARE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "af-hubset-home-"));
 const { HubSettings } = require("../lib/hub/settings");
 const { McpHub } = require("../lib/hub/mcphub");
 const { ChatManager } = require("../lib/hub/chat");

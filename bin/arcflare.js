@@ -482,7 +482,7 @@ async function askOnce(cfg, m, question, { system, sampling }) {
     clearTimeout(waiting);
   }
   const text = piped.trim() ? `${question}\n\n${piped.trim()}` : question;
-  let port = cfg.port || DEFAULT_PORT;
+  let port = cfg.port || DEFAULT_PORT, ctx;
   // A model the running server already has is used as it is: a script asking ten questions loads it once.
   let id = !usesLmStudio(cfg) && (await engine.status(port)).running ? await engine.servedIdForFile(port, m.file) : null;
   if (!id) {
@@ -492,9 +492,11 @@ async function askOnce(cfg, m, question, { system, sampling }) {
     if (r.code === "NO_ENGINE") die("llama.cpp isn't installed: run arcflare engine install");
     if (r.log) process.stderr.write(r.log + "\n");
     if (r.failed) die(`could not load ${displayName(m)}: ${r.error}`);
-    ({ port, servedId: id } = r);
+    ({ port, servedId: id, ctx } = r);
   }
-  const messages = [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: text }];
+  if (!ctx && require("../lib/arcproof").active()) ctx = await engine.servedContext(port, id);
+  const first = system(ctx);
+  const messages = [...(first ? [{ role: "system", content: first }] : []), { role: "user", content: text }];
   try {
     const out = await chatOnce(port, id, messages, (p) => process.stdout.write(p), sampling, { onThink: () => note("thinking") });
     if (!out.trim()) die("the model gave no answer");
@@ -687,7 +689,7 @@ async function interactive(argv) {
     return;
   }
   if (chosen.builtin) {
-    await repl(port, servedId);
+    await repl(port, servedId, { system: require("../lib/arcproof").forChat({ nCtx: ctx }) || null });
     return;
   }
   const child = await chosen.launch({ bin: det.bin, model: target, port, args: argv.slice(1), approve });
@@ -2323,7 +2325,7 @@ async function main() {
       const words = after.length && !after[0].startsWith("-") ? after : [];
       const m = got && (got.named || !want) ? arcModel(got.arc, all, cfg) : models.resolve(all, want);
       if (!m) die(`no model matching "${want || ""}"${await hubHint(cfg, want)}`);
-      const system = got ? require("../lib/arcs").compose(got.arc, { surface: "chat" }) || null : null;
+      const system = (nCtx) => (got ? require("../lib/arcs").compose(got.arc, { surface: "chat", nCtx }) : require("../lib/arcproof").forChat({ nCtx })) || null;
       // Same rule as the agent: what the model file declares (its authors' tuning, top_k included) beats the Arc's general setting.
       const sampling = got ? { ...(got.arc.sampling || {}), ...((models.loadMeta(m) || {}).sampling || {}) } : null;
       if (words.length) return askOnce(cfg, m, words.join(" "), { system, sampling });
@@ -2334,7 +2336,7 @@ async function main() {
       console.log(`  ${c.green(ui.sym.ok)} ${got ? `${c.accent(got.arc.name)} ${c.dim("on")} ` : ""}${c.accent(id)} @ ${ui.fmtTokens(ctx)} ctx\n`);
       await repl(port, id, {
         rc: argv.includes("--rc"),
-        system,
+        system: system(ctx),
         label: got ? got.arc.name : null,
         sampling,
       });
@@ -2388,7 +2390,7 @@ async function main() {
         });
         return;
       }
-      if (h.builtin) { await repl(port, id); return; }
+      if (h.builtin) { await repl(port, id, { system: require("../lib/arcproof").forChat({ nCtx: ctx }) || null }); return; }
       const child = await h.launch({ bin: det.bin, model: { id }, port, args: extra, approve });
       if (child) child.on("exit", (code) => process.exit(code || 0));
       return;
@@ -2739,7 +2741,7 @@ async function main() {
         nCtx: prep.ctx,
         // What the model file declares beats the Arc's general setting: its authors tuned it for these weights.
         sampling: { ...(got ? got.arc.sampling || {} : {}), ...((models.loadMeta(m) || {}).sampling || {}) },
-        systemPrompt: got ? require("../lib/arcs").compose(got.arc, { surface: "agent" }) : undefined,
+        systemPrompt: got ? require("../lib/arcs").compose(got.arc, { surface: "agent", nCtx: prep.ctx }) : undefined,
         arcName: got ? got.arc.name : null,
         cwd: process.cwd(),
         prompt,

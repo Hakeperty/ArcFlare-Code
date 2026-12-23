@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const HELP: &str = "  /clear start over · /save [file.md] keep this chat · Ctrl-C stop a reply\n  /rc remote control · /update · /report · /bye";
 
 /// `arc` is the name of the Arc that the model runs as; its instructions (`system`) stay first and are never shown.
-pub fn chat(cfg: &Value, exe: &Path, model: &Model, arc: Option<String>, system: Option<Value>, sampling: Map<String, Value>) {
+pub fn chat(cfg: &Value, exe: &Path, model: &Model, arc: Option<String>, system: &dyn Fn(Option<u64>) -> Option<Value>, sampling: Map<String, Value>) {
     let port = engine::port(cfg);
     let (id, ctx) = prepare(cfg, exe, model);
     let on = arc.as_ref().map_or(String::new(), |name| format!("{} {} ", ui::accent(name), ui::dim("on")));
@@ -37,7 +37,7 @@ pub fn chat(cfg: &Value, exe: &Path, model: &Model, arc: Option<String>, system:
         });
     }
 
-    let mut history: Vec<Value> = system.into_iter().collect();
+    let mut history: Vec<Value> = system(Some(ctx)).into_iter().collect();
     let kept = history.len();
     while let Some(line) = next_line(&mut editor) {
         let line = line.trim();

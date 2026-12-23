@@ -253,6 +253,22 @@ arcflare arcs rm pirate
 `ADAPTER` are read and reported as unsupported: the chat template comes from the GGUF.
 Your instructions are used exactly as written, and `arcflare show` prints them.
 
+## ArcProof first
+
+ArcProof is ArcFlare's own language: a program compiles only when what it promises is proven for every input. When its compiler is on
+your computer (in `~/.arcflare/arcproof`, which also has its documentation), the models write new programs in it, unless you name another
+language, your project is written in one, or ArcProof cannot do the task yet. Without the compiler nothing changes.
+
+| Model | What it is told |
+| --- | --- |
+| An Arc, in the agent and in a chat | the strong rule and the whole guide to the language, about 2,200 tokens |
+| Another model in the agent | a short rule, about 300 tokens; it loads the guide as the skill `arcproof` when it needs it |
+| Another model in a chat | a short rule and the guide, about 2,000 tokens, because a chat cannot load anything |
+
+A chat with less than 16K of context goes without, and an Arc in the agent then loads the guide on demand too. An Arc of your own from
+`arcflare create` keeps exactly your instructions; in the agent it gets the short rule. Team mode's helpers, which only read, and other
+harnesses (OpenCode, Codex) are not told. `arcflare skills off arcproof` switches all of it off, and `on` brings it back.
+
 ## Context sizing
 
 ArcFlare reads each model's GGUF header and works out what a given context

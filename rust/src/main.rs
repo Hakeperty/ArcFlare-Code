@@ -1,6 +1,7 @@
 //! ArcFlare in Rust, moved over one command at a time (rust/README.md has the plan).
 //! What is not here yet goes to the Node version, so every command works from the first day.
 
+mod arcproof;
 mod arcs;
 mod ask;
 mod backend;

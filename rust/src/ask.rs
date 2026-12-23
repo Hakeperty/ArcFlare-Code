@@ -1,6 +1,6 @@
 //! `arcflare run`, and with a question: one answer, then the program ends. As askOnce in bin/arcflare.js.
 
-use crate::{arcs, chat, engine, fail, http, load, models, serve, ui};
+use crate::{arcproof, arcs, chat, engine, fail, http, load, models, serve, ui};
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::time::Duration;
@@ -27,14 +27,15 @@ pub fn run(cfg: &Value, args: &[String]) -> bool {
     };
     let Some(model) = model else { return false };
     let arc = arc.map(|(arc, _)| arc);
-    let system = arc.as_ref().and_then(arcs::Arc::instructions).map(|text| json!({ "role": "system", "content": text }));
+    let system = |ctx: Option<u64>| match &arc { Some(a) => a.instructions(ctx), None => Some(arcproof::for_chat(ctx)).filter(|t| !t.is_empty()) }
+        .map(|text| json!({ "role": "system", "content": text }));
     let sampling = arc.as_ref().map(|a| a.sampling(model)).unwrap_or_default();
     // Node says which engine a Strata or Basalt file needs.
     if model.file.extension().is_some_and(|e| e.eq_ignore_ascii_case("basalt") || e.eq_ignore_ascii_case("strata")) { return false; }
     let Ok(server) = serve::find_server(cfg) else { return false };
     if words.is_empty() {
         let Some(exe) = server else { return false };
-        chat::chat(cfg, &exe, model, arc.map(|a| a.name), system, sampling);
+        chat::chat(cfg, &exe, model, arc.as_ref().map(|a| a.name.clone()), &system, sampling);
         return true;
     }
 
@@ -43,15 +44,16 @@ pub fn run(cfg: &Value, args: &[String]) -> bool {
     if !piped.trim().is_empty() { question = format!("{question}\n\n{}", piped.trim()); }
     // A model the running server already has is used as it is: a script asking ten questions loads it once.
     let served = if engine::healthy(port) { engine::served_id(port, &model.file) } else { None };
-    let id = served.unwrap_or_else(|| {
+    let (id, ctx) = served.map(|id| { let ctx = arcproof::active().and_then(|_| engine::served_context(port, &id)); (id, ctx) }).unwrap_or_else(|| {
         note(&format!("loading {}", model.display_name()));
         let Some(exe) = server else { fail("llama.cpp isn't installed: run arcflare engine install") };
-        load::load(cfg, &exe, model, &mut |_| {}).unwrap_or_else(|down| {
+        let (id, ctx) = load::load(cfg, &exe, model, &mut |_| {}).unwrap_or_else(|down| {
             if !down.log.is_empty() { eprintln!("{}", down.log); }
             fail(&format!("could not load {}: {}", model.display_name(), down.why))
-        }).0
+        });
+        (id, Some(ctx))
     });
-    let messages: Vec<Value> = system.into_iter().chain([json!({ "role": "user", "content": question })]).collect();
+    let messages: Vec<Value> = system(ctx).into_iter().chain([json!({ "role": "user", "content": question })]).collect();
     let body = request(&id, &messages, &sampling);
     let mut answer = String::new();
     match stream(port, &body, &mut answer, || note("thinking")) {

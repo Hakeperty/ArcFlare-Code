@@ -71,6 +71,12 @@ pub fn served_id(port: u16, file: &Path) -> Option<String> {
     exact.or_else(|| entries.iter().find(|(_, args)| args.iter().any(|a| a.to_lowercase().ends_with(&name)))).map(|(id, _)| id.to_string())
 }
 
+/// The context that a running model was loaded with, when the server says it.
+pub fn served_context(port: u16, id: &str) -> Option<u64> {
+    let name: String = id.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    get(port, &format!("/props?model={name}"), Duration::from_millis(1500))?["default_generation_settings"]["n_ctx"].as_u64().filter(|n| *n > 0)
+}
+
 /// Is `pid` still llama-server? After a crash or a restart, server.json can name a process that now belongs
 /// to another program, which must not be killed.
 fn owns(pid: u64, exe: &str) -> bool {

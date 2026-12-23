@@ -409,6 +409,38 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,0)[1]))`;
   await same(["run", "no-such-model", "--rc"]);
 });
 
+test("both versions tell a model the same about ArcProof", { ...needsFake, timeout: 300000 }, async () => {
+  const file = put(".arcflare/models/ap/Proof-7B-Q8_0.gguf", gguf({ "general.architecture": S("x") }));
+  put(".arcflare/arcproof/bin/arcproof" + (process.platform === "win32" ? ".exe" : ""), "x");
+  put(".arcflare/arcproof/guide.md", "\nGUIDE: every loop has invariants.\n\n");
+  let asked, room;
+  const srv = http.createServer((req, res) => {
+    if (req.url === "/health") return res.end('{"status":"ok"}');
+    if (req.url === "/v1/models") return res.end(JSON.stringify({ data: [{ id: "proof 7b:q8", status: { args: ["--model", file] } }] }));
+    if (req.url === "/props?model=proof%207b%3Aq8") return res.end(JSON.stringify({ default_generation_settings: { n_ctx: room } }));
+    let body = "";
+    req.on("data", (d) => { body += d; }).on("end", () => { asked.push(JSON.parse(body).messages); res.end('data: {"choices":[{"delta":{"content":"ok"}}]}\n\n'); });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  put(".arcflare/config.json", JSON.stringify({ port: srv.address().port, hub: "http://127.0.0.1:9" }));
+  put(".arcflare/arcs.dat", require("../lib/arcs").encode({ fetchedAt: new Date().toISOString(), url: "http://127.0.0.1:9", arcs: [] }));
+  const extra = process.platform === "win32" ? { PATH: path.dirname(process.execPath) } : {};
+  const both = async (...args) => { asked = []; await same(["run", ...args], { extra }); assert.strictEqual(asked.length, 2); assert.deepStrictEqual(asked[1], asked[0]); return asked[1]; };
+  try {
+    room = 32768;
+    assert.match((await both("--arc", "arc-code", "proof-7b", "q"))[0].content, /it is the language you write in[\s\S]*GUIDE[\s\S]*not for sharing/);
+    assert.match((await both("proof-7b", "q"))[0].content, /^## ArcProof\n[\s\S]*GUIDE: every loop has invariants\.$/);
+    room = 8192;
+    assert.strictEqual((await both("proof-7b", "q")).length, 1);
+    room = 32768;
+    put(".arcflare/skills-off.json", '["arcproof"]');
+    assert.strictEqual((await both("proof-7b", "q")).length, 1);
+  } finally {
+    srv.close();
+    for (const f of ["arcproof", "skills-off.json", "arcs.dat", "config.json", "models/ap"]) fs.rmSync(path.join(af, f), { recursive: true, force: true });
+  }
+});
+
 test("an Arc runs on the same model with the same instructions and settings", { ...needsFake, timeout: 300000 }, async () => {
   const arcs = require("../lib/arcs");
   const hub = "http://127.0.0.1:9", DAT = path.join(af, "arcs.dat"), folder = ".arcflare/models/arcs";
