@@ -17,6 +17,7 @@ const L = win.ArcFlareLocalAI;
 const MODELS = [
   { id: "qwen3-0.6b", name: "Qwen3 0.6B", size: 639446688, minRamMb: 3000 },
   { id: "qwen3-1.7b", name: "Qwen3 1.7B", size: 1834426016, minRamMb: 7000 },
+  { id: "qwen3-4b", name: "Qwen3 4B", size: 2497280256, minRamMb: 10500 },
 ];
 const phone = (o) => Object.assign({ available: true, ramMb: 8000, models: MODELS }, o);
 

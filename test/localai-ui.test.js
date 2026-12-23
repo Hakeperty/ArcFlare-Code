@@ -14,12 +14,14 @@ const FAKE = () => {
   const models = [
     { id: "qwen3-0.6b", name: "Qwen3 0.6B", size: 639446688, license: "Apache-2.0", minRamMb: 3000, downloaded: false },
     { id: "qwen3-1.7b", name: "Qwen3 1.7B", size: 1834426016, license: "Apache-2.0", minRamMb: 7000, downloaded: false },
+    { id: "qwen3-4b", name: "Qwen3 4B", size: 2497280256, license: "Apache-2.0", minRamMb: 10500, downloaded: false },
   ];
   const ls = { progress: [], token: [] };
   const calls = (window.__calls = []);
   window.__chatResults = [];
+  window.__have = (ids) => models.forEach((m) => { m.downloaded = ids.includes(m.id); });
   window.__native = {
-    info: async () => ({ available: true, socModel: "SM8550", ramMb: 7600, freeDiskMb: 40000, loaded: window.__loaded || null, models: models.map((m) => ({ ...m, partial: m.id === window.__partial })) }),
+    info: async () => ({ available: true, socModel: "SM8550", ramMb: window.__ram, freeDiskMb: 40000, loaded: window.__loaded || null, models: models.map((m) => ({ ...m, partial: m.id === window.__partial })) }),
     download: async (id) => {
       calls.push(["download", id]);
       const m = models.find((x) => x.id === id);
@@ -70,13 +72,14 @@ const FILES = () => {
   };
 };
 
-async function open(t, { scheme = "light", files = false, folders = [], mcp = null } = {}) {
+async function open(t, { scheme = "light", files = false, folders = [], mcp = null, ram = 7600, have = [] } = {}) {
   const browser = await pw.chromium.launch();
   t.after(() => browser.close());
   const page = await (await browser.newContext({ ...pw.devices["Pixel 7"], colorScheme: scheme })).newPage();
   await page.setContent('<!doctype html><html><head><meta charset="utf-8"></head><body><main class="page"><section class="view"><div id="root" class="local-root" data-assets="assets/"></div></section></main></body></html>');
   await page.addStyleTag({ path: path.join(UI, "style.css") });
   await page.evaluate(FAKE);
+  await page.evaluate(({ ram, have }) => { window.__ram = ram; window.__have(have); }, { ram, have });
   if (files) {
     await page.addScriptTag({ path: path.join(UI, "phoneagent.js") });
     await page.evaluate((f) => { window.__folders = f; }, folders);
@@ -94,7 +97,7 @@ async function open(t, { scheme = "light", files = false, folders = [], mcp = nu
   }
   await page.addScriptTag({ path: path.join(UI, "localai.js") });
   await page.evaluate(() => { window.__view = window.ArcFlareLocalAI.mount(document.getElementById("root"), window.__native, window.__files || null, window.__mcp || null); });
-  await page.getByText("Before you download").waitFor();
+  await (have.length ? page.getByPlaceholder("Message") : page.getByText("Before you download")).waitFor();
   return page;
 }
 const calls = (page) => page.evaluate(() => window.__calls);
@@ -181,7 +184,7 @@ test("Local AI: Models and storage deletes one model, or everything at once", { 
   await page.getByRole("button", { name: "Back" }).click();
   await page.getByText("Before you download").waitFor();
   const c = await calls(page);
-  assert.deepStrictEqual(c.slice(-3), [["unload"], ["remove", "qwen3-0.6b"], ["remove", "qwen3-1.7b"]], "every model, downloaded or not");
+  assert.deepStrictEqual(c.slice(-4), [["unload"], ["remove", "qwen3-0.6b"], ["remove", "qwen3-1.7b"], ["remove", "qwen3-4b"]], "every model, downloaded or not");
   assert.strictEqual(await page.getByLabel(/I understand/).isChecked(), false, "the notice must be accepted again");
 });
 
@@ -203,7 +206,7 @@ test("Local AI: a download that died half-way is listed and removed by Delete al
   await page.getByText("Qwen3 1.7B, 1.8 GB, part of a stopped download").waitFor();
   await page.getByRole("button", { name: "Delete all Local AI data" }).click();
   await page.getByText("Qwen3 1.7B, 1.8 GB, not downloaded").waitFor();
-  assert.deepStrictEqual((await calls(page)).map((c) => c.join(" ")), ["unload", "remove qwen3-0.6b", "remove qwen3-1.7b"]);
+  assert.deepStrictEqual((await calls(page)).map((c) => c.join(" ")), ["unload", "remove qwen3-0.6b", "remove qwen3-1.7b", "remove qwen3-4b"]);
 });
 
 test("Local AI: a failed answer gives the message back and leaves no question without an answer", { skip }, async (t) => {
@@ -406,6 +409,33 @@ test("Local AI: with only the small model, a shared folder is not used and the c
   const chat = (await calls(page)).filter((c) => c[0] === "chat").at(-1);
   assert.ok(!chat[3].includes("# Tools"), "the small model is not given the tools");
   assert.strictEqual((await calls(page)).filter((c) => c[0] === "read" || c[0] === "list" || c[0] === "write").length, 0);
+});
+
+test("Local AI: the person picks the model for a chat; another one starts a new chat and forgets what was allowed", { skip }, async (t) => {
+  const page = await open(t, { files: true, folders: [{ id: "tree-1", name: "Notes", write: true }], ram: 11500, have: ["qwen3-0.6b", "qwen3-1.7b", "qwen3-4b"] });
+  const ask = async (q) => { await page.getByPlaceholder("Message").fill(q); await page.getByRole("button", { name: "Send" }).click(); await page.locator(".local-msg.assistant", { hasText: "Paris is the capital." }).waitFor(); };
+  await page.getByText("Qwen3 1.7B, on this device").waitFor();   // the suggested one, not the biggest
+  await ask("a");
+  await page.getByRole("button", { name: "Chat options" }).click();
+  await page.getByText("Qwen3 0.6B, cannot use files").waitFor();
+  await page.getByLabel("Qwen3 4B").click();
+  await page.getByText("Qwen3 4B, on this device").waitFor();
+  assert.strictEqual(await page.locator(".local-msg").count(), 0, "a new chat");
+  await ask("b");
+  const c = await calls(page);
+  assert.deepStrictEqual(c.filter((x) => x[0] === "load").map((x) => [x[1], x[3]]), [["qwen3-1.7b", 8192], ["qwen3-4b", 4096]], "the biggest model gets the window it was tested with");
+  assert.ok(c.filter((x) => x[0] === "chat").at(-1)[3].includes("# Tools"));
+  await page.getByRole("button", { name: "Chat options" }).click();
+  await page.getByLabel(/Qwen3 0\.6B/).click();
+  await page.getByText("Choose it in Chat options.").waitFor();
+});
+
+test("Local AI: Qwen3 4B is offered with 12 GB only, and never suggested", { skip }, async (t) => {
+  const small = await open(t, {});
+  assert.strictEqual(await small.getByLabel(/Qwen3 4B/).count(), 0);
+  const big = await open(t, { ram: 11500 });
+  assert.strictEqual(await big.getByLabel(/Qwen3 4B/).isChecked(), false);
+  assert.strictEqual(await big.getByLabel(/Qwen3 1\.7B.*suggested/).isChecked(), true);
 });
 
 // Stop during a tool question ends the whole answer: the call the model was writing is not run, and the model is not

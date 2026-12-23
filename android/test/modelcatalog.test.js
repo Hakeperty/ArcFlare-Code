@@ -36,13 +36,13 @@ public class Probe { public static void main(String[] a) throws Exception {
   return r.stdout.trim().split("\n");
 }
 
-test("ModelCatalog.java: two Qwen3 files from Qwen's own repos at pinned commits, with size and SHA-256", opts, () => {
+test("ModelCatalog.java: three Qwen3 files from Qwen's own repos at pinned commits, with size and SHA-256", opts, () => {
   const lines = run([]);
   const models = lines.filter((l) => l.startsWith("M ")).map((l) => l.split(" "));
-  assert.deepEqual(models.map((m) => m[1]), ["qwen3-0.6b", "qwen3-1.7b"]);
+  assert.deepEqual(models.map((m) => m[1]), ["qwen3-0.6b", "qwen3-1.7b", "qwen3-4b"]);
   for (const m of models) {
     assert.match(m[3], /^[0-9a-f]{64}$/);
-    assert.match(m[4], /^https:\/\/huggingface\.co\/Qwen\/Qwen3-[0-9.]+B-GGUF\/resolve\/[0-9a-f]{40}\/Qwen3-[0-9.]+B-Q8_0\.gguf$/, "the maker's repo, pinned to a commit");
+    assert.match(m[4], /^https:\/\/huggingface\.co\/Qwen\/Qwen3-[0-9.]+B-GGUF\/resolve\/[0-9a-f]{40}\/Qwen3-[0-9.]+B-(Q8_0|Q4_K_M)\.gguf$/, "the maker's repo, pinned to a commit");
     assert.equal(m[6], "true");
   }
   assert.ok(lines.includes("F true true"));

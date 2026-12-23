@@ -5,8 +5,8 @@ package net.arcflare.app;
  * android/test/modelcatalog.test.js compiles and runs it.
  *
  * Fixed here, not passed in by the page: each file comes from its maker's own Hugging Face repo at a pinned commit, and
- * must have exactly this size and SHA-256 (read from the repo on 2026-11-14). ArcFlare never hosts or mirrors weights.
- * Licences: both Qwen3 repos carry Apache-2.0 (their LICENSE files, read 2026-11-14), as on arcflare.net/licenses.
+ * must have exactly this size and SHA-256 (read from the repo on 2026-11-14; Qwen3 4B on 2026-12-23). ArcFlare never hosts
+ * or mirrors weights. Licences: all three Qwen3 repos carry Apache-2.0 (card and LICENSE file, read on the same days).
  */
 final class ModelCatalog {
     static final class Model {
@@ -27,6 +27,10 @@ final class ModelCatalog {
         new Model("qwen3-1.7b", "Qwen3 1.7B", "Qwen3-1.7B-Q8_0.gguf",
             "https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/90862c4b9d2787eaed51d12237eafdfe7c5f6077/Qwen3-1.7B-Q8_0.gguf",
             1834426016L, "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a", "Apache-2.0", 7000),
+        // Qwen has no Q8_0 of this size under 4 GB; Q4_K_M is their own 4-bit file. For phones with 12 GB and more.
+        new Model("qwen3-4b", "Qwen3 4B", "Qwen3-4B-Q4_K_M.gguf",
+            "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+            2497280256L, "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5", "Apache-2.0", 10500),
     };
 
     private ModelCatalog() { }

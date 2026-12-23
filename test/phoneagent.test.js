@@ -488,7 +488,7 @@ test("describe: with one shared folder, a folder name it does not know is a fold
 });
 
 test("only the model that passed the tool measurements gets tools", () => {
-  assert.deepEqual(plain(A.MODELS), ["qwen3-1.7b"]);
+  assert.deepEqual(plain(A.MODELS), ["qwen3-1.7b", "qwen3-4b"]);
 });
 
 test("tokens: about one token per three characters, rounded up", () => {

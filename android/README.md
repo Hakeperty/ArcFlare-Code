@@ -205,8 +205,8 @@ behavioural test, because a real out-of-memory failure cannot be made here.
   is commit `a956a852`. arm64 only (`abiFilters`); on other phones the app runs without it. One CPU backend per ARM
   generation (`GGML_CPU_ALL_VARIANTS`), loaded at start; ggml uses the best one the CPU supports. About 6.6 MB more in
   the APK, about 17 MB unpacked. `arcflare_llm.cpp` + `LlamaEngine.java` are the JNI; `LocalAiPlugin.java` the plugin.
-- **Models:** `ModelCatalog.java`: Qwen3 0.6B and 1.7B (Apache-2.0), Q8_0, from Qwen's own Hugging Face repos at pinned
-  commits, size and SHA-256 checked; redirects followed only to `huggingface.co` and `*.hf.co`. Kept in `filesDir/models`.
+- **Models:** `ModelCatalog.java`: Qwen3 0.6B and 1.7B (Q8_0) and, for phones with 12 GB of RAM, 4B (Q4_K_M, 2.5 GB), all
+  Apache-2.0, from Qwen's own Hugging Face repos at pinned commits, size and SHA-256 checked; redirects followed only to `huggingface.co` and `*.hf.co`. Kept in `filesDir/models`.
   The page names a model by id only.
 - **Arc Pocket:** the instructions and sampling are `lib/arcs/arc-pocket.Modelfile`'s (`test/localai.test.js` keeps them equal).
 - **Per phone:** `profile()` in `localai.js` maps the chip (SOC_MODEL, HARDWARE, BOARD) to threads, context and the
@@ -252,12 +252,19 @@ sharing** gives a folder back to Android. A question can take several steps: the
   That lowers the risk that a file gives the model orders; it does not remove it. The approval does.
 - **Arc Pocket Agent:** the instructions are `lib/arcs/arc-pocket-agent.Modelfile`'s (`test/phoneagent.test.js` keeps
   them equal).
-- **Which models get tools:** `MODELS` in `phoneagent.js`. Only Qwen3 1.7B so far.
+- **Which models get tools:** `MODELS` in `phoneagent.js`. Qwen3 1.7B and 4B.
   Measured on a Linux PC, not on a phone (llama.cpp b12387, Q8_0, 4096 tokens, temperature 0.7, 2026-12-23), with this
   loop on a folder in memory, every task three times: 42 of 45 runs right on the tasks the instructions were tuned on, but
   only 25 of 42 and 23 of 36 on two sets it was not tuned on. No call was unreadable. It is good at one clear step on a
   named file (list, read, new file, rename, delete) and weak when it has to find the file first or change one line by
   meaning. That is why every change is shown first and can be undone.
+  Qwen3 4B (Q4_K_M, same setup): 30 of 36 on the last set, no unreadable call. With an earlier version of the
+  instructions it had 28 of 30 on the tuned tasks and 21 of 28 on the other set; those were not run again with the final
+  one. It still failed every time on "What is the wifi password?" (find the file first) and on changing one phone number
+  in a list. It gets a 4096-token window, as in the test. **Its speed, heat and memory on a phone are not measured,** so
+  the app never suggests it; the person picks it.
+- **Which model a chat uses:** with more than one downloaded, Chat options has "Model for this chat". Another model
+  starts a new chat, so nothing allowed for one model counts for the next.
 
 ### The phone's assistant (ArcFlare Agent only)
 

@@ -78,7 +78,7 @@ Each is ahead of main and was never merged. Merge it, take what is still useful,
 
 ## 8. AI on the phone: what is done and what comes next
 
-Done on `ccr-567071cc-cm0onr`: Local AI in the app (Arc Pocket on Qwen3 0.6B or 1.7B, llama.cpp on the CPU), with
+Done on `ccr-567071cc-cm0onr`: Local AI in the app (Arc Pocket on Qwen3 0.6B, 1.7B or, with 12 GB of RAM, 4B, llama.cpp on the CPU), with
 the notice before download, Models and storage, and settings per chip. See "Local AI" in `android/README.md`.
 
 Next, in this order, each as its own commit:
