@@ -14,7 +14,7 @@ pub fn active() -> Option<ArcProof> {
     let compiler = dir.join("bin").join(if cfg!(windows) { "arcproof.exe" } else { "arcproof" });
     if !fs::metadata(&compiler).ok()?.is_file() { return None; }
     if read_json(&home().join("skills-off.json")).as_array().is_some_and(|off| off.iter().any(|n| n == "arcproof")) { return None; }
-    let guide = String::from_utf8_lossy(&fs::read(dir.join("guide.md")).ok()?).trim().to_string();
+    let guide = String::from_utf8_lossy(&fs::read(dir.join("guide.md")).ok()?).replace("\r\n", "\n").trim().to_string();
     (!guide.is_empty()).then(|| ArcProof { compiler: compiler.to_string_lossy().into_owned(), guide })
 }
 
@@ -28,5 +28,5 @@ fn rule(text: &str, ctx: Option<u64>) -> String {
     if ctx.is_some_and(|n| n > 0 && n < ROOM) { return String::new(); }
     let Some(on) = active() else { return String::new() };
     let shown = if on.compiler.contains(char::is_whitespace) { format!("\"{}\"", on.compiler) } else { on.compiler };
-    format!("{}\n\nThe ArcProof guide:\n\n{}", text.trim().replace("{compiler}", &shown), on.guide)
+    format!("{}\n\nThe ArcProof guide:\n\n{}", text.replace("\r\n", "\n").trim().replace("{compiler}", &shown), on.guide)
 }

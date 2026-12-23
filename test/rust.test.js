@@ -412,7 +412,7 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,0)[1]))`;
 test("both versions tell a model the same about ArcProof", { ...needsFake, timeout: 300000 }, async () => {
   const file = put(".arcflare/models/ap/Proof-7B-Q8_0.gguf", gguf({ "general.architecture": S("x") }));
   put(".arcflare/arcproof/bin/arcproof" + (process.platform === "win32" ? ".exe" : ""), "x");
-  put(".arcflare/arcproof/guide.md", "\nGUIDE: every loop has invariants.\n\n");
+  put(".arcflare/arcproof/guide.md", "\r\nGUIDE: every loop\r\nhas invariants.\r\n\r\n");
   let asked, room;
   const srv = http.createServer((req, res) => {
     if (req.url === "/health") return res.end('{"status":"ok"}');
@@ -429,7 +429,7 @@ test("both versions tell a model the same about ArcProof", { ...needsFake, timeo
   try {
     room = 32768;
     assert.match((await both("--arc", "arc-code", "proof-7b", "q"))[0].content, /it is the language you write in[\s\S]*GUIDE[\s\S]*not for sharing/);
-    assert.match((await both("proof-7b", "q"))[0].content, /^## ArcProof\n[\s\S]*GUIDE: every loop has invariants\.$/);
+    assert.match((await both("proof-7b", "q"))[0].content, /^## ArcProof\n[\s\S]*GUIDE: every loop\nhas invariants\.$/);
     room = 8192;
     assert.strictEqual((await both("proof-7b", "q")).length, 1);
     room = 32768;
