@@ -92,7 +92,7 @@ function makeShell(opts = {}) {
   if (opts.localAI) ctx.ArcFlareLocalAI = { mount: () => { localMounts.mount++; return { refresh() { localMounts.refresh++; } }; } };
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
-  for (const f of ["config.js", "link.js", "fingerprint.js", "mode.js", "linkgate.js", "lanfetch.js", "connector.js", "native.js"]) {
+  for (const f of ["config.js", "link.js", "fingerprint.js", "mode.js", "linkgate.js", "lanfetch.js", "connector.js", "native.js", "appupdate.js"]) {
     vm.runInContext(fs.readFileSync(path.join(WWW, f), "utf8"), ctx, { filename: f });
   }
   ctx.ArcFlareNative.supportsX25519 = async () => opts.x25519 !== false;

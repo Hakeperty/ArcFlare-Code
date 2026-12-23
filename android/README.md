@@ -289,13 +289,21 @@ the Local AI chat. **None of this has run on a phone yet.**
 
 - **From the computer (signed in):** `node scripts/build-apk.js --publish` puts the APK on this computer's hub; the
   Devices screen offers it.
-- **From arcflare.net (no computer, no sign-in):** the pairing screen and the "Can't reach your computer" screen have
-  **Update the app**. `AppUpdaterPlugin.checkOnline()` reads `https://arcflare.net/downloads/android.json` and
+- **From arcflare.net (no computer, no sign-in):** **Update the app** is on the pairing screen, on the "Can't reach your
+  computer" screen, under Devices (with the installed version), and in the on-phone chat's options. `AppUpdaterPlugin.checkOnline()` reads `https://arcflare.net/downloads/android.json` and
   `downloadOnline()` streams the APK it names from the same folder. Both addresses are fixed in `OnlineUpdate.java`
   (the page cannot name another), redirects are refused, and the manifest is checked before anything is downloaded
   (`android/test/onlineupdate.test.js`). To publish: `node scripts/build-apk.js --release --site <ArcFlare site repo>`
   (or `node scripts/site-publish.js <signed.apk> <site repo> --version-code N --version-name 1.0.N`), then commit and
   push the site.
+
+- **Told by itself:** when the app is opened it looks for a newer version, at most once a day (`autoCheck()`; the rules are
+  in `OnlineUpdate.java`). It reads only the manifest, says nothing when the phone is offline or the manifest is broken,
+  and downloads nothing. A newer version gets one line with its number and size, **Update** and **Later** (quiet about
+  that version for a week). The switch is on the update screen. arcflare.net sees the phone's IP address and "ArcFlare" as
+  the program, not the phone's model. A version on the site that is not newer than the computer's offer is not shown.
+- **First time:** Android wants "install unknown apps" allowed for the app. The screen says so and opens that setting. The app closes while Android replaces it.
+- **Page:** `www/appupdate.js`, the same steps in the shell and in the bundled UI (`sync-ui.js` adds it there).
 
 Both paths go through the same PackageInstaller session: `commit()` checks the size and SHA-256, and Android installs
 only an APK signed with the installed app's key, after the person confirms. So only release-signed APKs belong on the

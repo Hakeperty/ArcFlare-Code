@@ -106,10 +106,10 @@ test("only lanfetch.js (and its two callers) mention nativeHttp; nothing else in
   assert.deepEqual(hits.sort(), ["native.js", "relay-boot.js", "shell.js"]);
 });
 
-test("appUpdater exposes the eight update calls and nothing else, and is null outside the app", () => {
+test("appUpdater exposes the update calls and nothing else, and is null outside the app", () => {
   const { N, calls } = load();
   const u = N.appUpdater();
-  assert.deepEqual(Object.keys(u).sort(), ["abort", "begin", "checkOnline", "commit", "downloadOnline", "info", "openInstallSettings", "write"]);
+  assert.deepEqual(Object.keys(u).sort(), ["abort", "autoCheck", "begin", "checkOnline", "commit", "downloadOnline", "info", "later", "openInstallSettings", "setAuto", "write"]);
   u.checkOnline("https://evil.example/x.json"); u.downloadOnline("https://evil.example/x.apk");
   assert.deepEqual(calls.slice(-2), ["AppUpdater.checkOnline", "AppUpdater.downloadOnline"]);
   const saved = global.window && global.window.Capacitor;

@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.ResolveInfo;
@@ -23,6 +24,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -41,13 +43,17 @@ import java.security.MessageDigest;
  * /api/app/version announced; Android then refuses the update unless it is signed with this app's own key,
  * and always asks the user to confirm.
  *
- *   info()                         -> { versionCode, versionName, agent, canInstall }
+ *   info()                         -> { versionCode, versionName, agent, auto, canInstall }
  *   begin({ size, sha256 })        -> starts a session (any previous one is abandoned)
  *   write({ data })                -> base64 chunk, in order
  *   commit()                       -> verifies, commits; resolves { status } once Android has answered
  *   abort()                        -> abandons the session
  *   openInstallSettings()          -> the "install unknown apps" switch for this app
  *   checkOnline()                  -> { versionCode, versionName, size } from arcflare.net (OnlineUpdate.manifest(Edition.AGENT))
+ *   autoCheck()                    -> { on, versionCode?, versionName?, size? }: a newer version to tell the person about. Reads
+ *                                     the manifest at most once a day, never fails, and downloads nothing
+ *   setAuto({ on })                -> the switch for autoCheck
+ *   later()                        -> do not tell about this version for a week
  *   downloadOnline()               -> reads that APK into a new session; then commit() as above
  */
 @CapacitorPlugin(name = "AppUpdater")
@@ -67,20 +73,21 @@ public class AppUpdaterPlugin extends Plugin {
     private BroadcastReceiver receiver;
     private String onlineApk, onlineSha;   // the last manifest checkOnline() accepted
     private long onlineSize;
+    private final Object auto = new Object();   // one look at a time: the next page's call waits and gets its result
 
     @PluginMethod
     public void info(PluginCall call) {
         JSObject r = new JSObject();
         try {
             PackageInfo pi = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
-            long code = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
-            r.put("versionCode", code);
+            r.put("versionCode", code(pi));
             r.put("versionName", pi.versionName);
             r.put("agent", Edition.AGENT);   // the page offers the computer's app file to the chat app only
         } catch (PackageManager.NameNotFoundException e) {
             call.reject("cannot read this app's version");
             return;
         }
+        r.put("auto", prefs().getBoolean("on", true));
         r.put("canInstall", getContext().getPackageManager().canRequestPackageInstalls());
         call.resolve(r);
     }
@@ -131,24 +138,96 @@ public class AppUpdaterPlugin extends Plugin {
             HttpURLConnection c = null;
             try {
                 c = open(OnlineUpdate.manifest(Edition.AGENT));
-                JSONObject j = new JSONObject(new String(readAll(c, OnlineUpdate.MAX_MANIFEST), StandardCharsets.UTF_8));
-                long code = j.optLong("versionCode", -1);
-                String apk = j.optString("apk", null), sha = j.optString("sha256", null);
-                long size = j.optLong("size", -1);
-                String bad = OnlineUpdate.problem(code, apk, size, sha, Edition.AGENT);
-                if (bad != null) { call.reject("arcflare.net offered a malformed update (" + bad + ")"); return; }
-                synchronized (this) { onlineApk = apk; onlineSha = sha; onlineSize = size; }
-                JSObject r = new JSObject();
-                r.put("versionCode", code);
-                r.put("versionName", j.optString("versionName", String.valueOf(code)));
-                r.put("size", size);
-                call.resolve(r);
+                call.resolve(accept(c));
+            } catch (Malformed e) {
+                call.reject(e.getMessage());
             } catch (Exception e) {
                 call.reject("could not reach arcflare.net: " + e.getMessage());
             } finally {
                 if (c != null) c.disconnect();
             }
         }).start();
+    }
+
+    private static final class Malformed extends Exception {
+        Malformed(String what) { super("arcflare.net offered a malformed update (" + what + ")"); }
+    }
+
+    /** Reads and checks the manifest behind `c`, remembers it for downloadOnline, and gives what the page may know. */
+    private JSObject accept(HttpURLConnection c) throws IOException, Malformed {
+        JSONObject j;
+        String text = new String(readAll(c, OnlineUpdate.MAX_MANIFEST), StandardCharsets.UTF_8);
+        try { j = new JSONObject(text); } catch (JSONException e) { throw new Malformed("not JSON"); }
+        long code = j.optLong("versionCode", -1);
+        String apk = j.optString("apk", null), sha = j.optString("sha256", null);
+        long size = j.optLong("size", -1);
+        String bad = OnlineUpdate.problem(code, apk, size, sha, Edition.AGENT);
+        if (bad != null) throw new Malformed(bad);
+        synchronized (this) { onlineApk = apk; onlineSha = sha; onlineSize = size; }
+        JSObject r = new JSObject();
+        r.put("versionCode", code);
+        r.put("versionName", OnlineUpdate.name(j.optString("versionName", null), code));
+        r.put("size", size);
+        return r;
+    }
+
+    private SharedPreferences prefs() { return getContext().getSharedPreferences("app-update", Context.MODE_PRIVATE); }
+
+    private static long code(PackageInfo pi) { return Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode; }
+
+    @PluginMethod
+    public void autoCheck(PluginCall call) {
+        new Thread(() -> {
+            JSObject r = new JSObject();
+            synchronized (auto) {
+                SharedPreferences p = prefs();
+                boolean on = p.getBoolean("on", true);
+                long now = System.currentTimeMillis();
+                if (OnlineUpdate.due(on, p.getLong("last", 0), now)) {
+                    HttpURLConnection c = null;
+                    boolean reached = false;
+                    try {
+                        c = connect(OnlineUpdate.manifest(Edition.AGENT));
+                        int status = c.getResponseCode();
+                        reached = true;
+                        if (status == 200) {
+                            JSObject o = accept(c);
+                            p.edit().putLong("code", o.optLong("versionCode")).putString("name", o.optString("versionName")).putLong("size", o.optLong("size")).apply();
+                        }
+                    } catch (Exception e) {
+                        // Offline, or a broken manifest: nobody asked, so nobody is told. "Update the app" says what is wrong.
+                    } finally {
+                        if (c != null) c.disconnect();
+                    }
+                    p.edit().putLong("last", OnlineUpdate.looked(reached, now)).apply();
+                }
+                r.put("on", on);
+                try {
+                    long mine = code(getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0)), code = p.getLong("code", 0);
+                    if (on && OnlineUpdate.tell(mine, code, p.getLong("laterCode", 0), p.getLong("laterAt", 0), now)) {
+                        r.put("versionCode", code);
+                        r.put("versionName", p.getString("name", String.valueOf(code)));
+                        r.put("size", p.getLong("size", 0));
+                    }
+                } catch (PackageManager.NameNotFoundException e) { /* cannot tell what is newer: no notice */ }
+            }
+            call.resolve(r);
+        }).start();
+    }
+
+    @PluginMethod
+    public void setAuto(PluginCall call) {
+        Boolean on = call.getBoolean("on");
+        if (on == null) { call.reject("on must be true or false"); return; }
+        prefs().edit().putBoolean("on", on).apply();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void later(PluginCall call) {
+        SharedPreferences p = prefs();
+        p.edit().putLong("laterCode", p.getLong("code", 0)).putLong("laterAt", System.currentTimeMillis()).apply();
+        call.resolve();
     }
 
     @PluginMethod
@@ -194,14 +273,20 @@ public class AppUpdaterPlugin extends Plugin {
 
     /** HTTPS only, no redirects (the address must stay the one in OnlineUpdate), 200 or an error. */
     private static HttpURLConnection open(String url) throws IOException {
+        HttpURLConnection c = connect(url);
+        int code = c.getResponseCode();
+        if (code != 200) { c.disconnect(); throw new IOException("HTTP " + code); }
+        return c;
+    }
+
+    private static HttpURLConnection connect(String url) throws IOException {
         if (!url.startsWith(OnlineUpdate.BASE)) throw new IOException("refused address");
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setInstanceFollowRedirects(false);
         c.setConnectTimeout(15000);
         c.setReadTimeout(30000);
         c.setUseCaches(false);
-        int code = c.getResponseCode();
-        if (code != 200) { c.disconnect(); throw new IOException("HTTP " + code); }
+        c.setRequestProperty("User-Agent", "ArcFlare");   // Android's own names the phone's model and version
         return c;
     }
 

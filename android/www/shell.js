@@ -70,6 +70,7 @@
 
   async function onLinkText(text) {
     if (flow) return;                                          // one pairing at a time
+    $("upd-notice").hidden = true;                             // nothing beside the fingerprint to tap
     flow = { raw: text, stage: "starting" };                   // claimed synchronously: the same link twice is one flow
     bootGen++;                                                 // an unfinished boot must not navigate away from this
     var mine = flow;
@@ -208,59 +209,23 @@
 
   // ------------------------------------------- app update from arcflare.net (no computer, no sign-in)
 
-  // The address is fixed in AppUpdaterPlugin/OnlineUpdate.java; this only drives the screen. Android installs the
-  // download only if it is signed with this app's key, and asks the person first.
-  var UPD_INTRO = "Gets the newest version of this app from arcflare.net. No computer or sign-in needed. Android asks you before it installs.";
-  var upd = { offer: null, busy: false, back: "v-pair" };
+  // appupdate.js drives it: the same steps as in the bundled UI.
+  var Update = window.ArcFlareAppUpdate, updFlow = null, updBack = "v-pair";
 
   function openUpdate(back) {
-    if (!upd.busy) {
-      upd.back = back; upd.offer = null;
-      $("upd-text").textContent = UPD_INTRO;
-      $("upd-go").textContent = "Check for an update";
-      setError("upd-error", "");
-    }
+    updBack = back;
+    $("upd-notice").hidden = true;
+    updFlow.reset();
+    Update.autoSwitch(Native.appUpdater(), $("upd-auto"));
     show("v-update");
   }
 
-  async function updateStep() {
-    var u = Native.appUpdater();
-    if (!u || upd.busy) return;
-    var go = $("upd-go");
-    upd.busy = true; go.disabled = true; $("upd-back").disabled = true;
-    setError("upd-error", "");
-    try {
-      var mine = await u.info();
-      if (!upd.offer) {
-        go.textContent = "Checking...";
-        var o = await u.checkOnline();
-        if (!(Number(o.versionCode) > Number(mine.versionCode))) {
-          $("upd-text").textContent = "You have the newest version (" + mine.versionName + ").";
-          go.textContent = "Check again";
-          return;
-        }
-        upd.offer = o;
-        $("upd-text").textContent = "Version " + o.versionName + " is ready (" + (o.size / 1048576).toFixed(1) + " MB). You have " +
-          mine.versionName + "." + (mine.canInstall ? "" : " First allow ArcFlare to install apps: the button opens that setting.");
-        go.textContent = mine.canInstall ? "Install update" : "Allow installs";
-        return;
-      }
-      if (!mine.canInstall) { await u.openInstallSettings(); go.textContent = "Install update"; return; }
-      go.textContent = "Downloading...";
-      await u.downloadOnline();
-      go.textContent = "Installing...";
-      var r = await u.commit();   // Android shows its own confirmation; resolves once it has answered
-      if (!r || r.status !== "installed") throw new Error("The update was not installed" + (r && r.message ? ": " + r.message : "."));
-      upd.offer = null;
-      $("upd-text").textContent = "Installed.";
-      go.textContent = "Check again";
-    } catch (e) {
-      if (upd.offer) { try { await u.abort(); } catch (x) { /* nothing to abandon */ } }
-      setError("upd-error", (e && e.message) || String(e));
-      go.textContent = upd.offer ? "Install update" : "Check for an update";
-    } finally {
-      upd.busy = false; go.disabled = false; $("upd-back").disabled = false;
-    }
+  // A newer version is told in one line over the screen the person is on; not in the middle of pairing.
+  async function tellUpdate() {
+    var o = await Update.look(Native.appUpdater());
+    if (!o || flow || !$("v-update").hidden) return;
+    $("upd-notice-text").textContent = Update.sentence(o);
+    $("upd-notice").hidden = false;
   }
 
   // ----------------------------------------------------------------- launch
@@ -439,19 +404,30 @@
     var canUpdate = !!Native.appUpdater();
     $("pair-update").hidden = !canUpdate;
     $("st-update").hidden = !canUpdate;
-    $("pair-update").addEventListener("click", function () { openUpdate("v-pair"); });
-    $("st-update").addEventListener("click", function () { openUpdate("v-status"); });
-    $("upd-go").addEventListener("click", updateStep);
+    if (canUpdate) {
+      updFlow = Update.flow(Native.appUpdater(), { text: $("upd-text"), go: $("upd-go"), error: $("upd-error"), back: $("upd-back") });
+      $("pair-update").addEventListener("click", function () { openUpdate("v-pair"); });
+      $("st-update").addEventListener("click", function () { openUpdate("v-status"); });
+      $("upd-go").addEventListener("click", updFlow.step);
+      $("upd-back").addEventListener("click", function () { if (!updFlow.busy()) show(updBack); });
+      // From the notice: back to the screen it was shown over.
+      $("upd-open").addEventListener("click", function () {
+        var at = ["v-status", "v-local"].filter(function (id) { return !$(id).hidden; })[0] || "v-pair";
+        openUpdate(at);
+        updFlow.step();
+      });
+      $("upd-later").addEventListener("click", function () { $("upd-notice").hidden = true; Native.appUpdater().later().catch(function () { /* told again tomorrow */ }); });
+      tellUpdate();
+    }
     var local = Native.localAI && Native.localAI(), localView = null;
     $("pair-local").hidden = !(local && window.ArcFlareLocalAI);
     if (local && window.ArcFlareLocalAI) openLocal = function () {
       show("v-local");
-      if (!localView) localView = window.ArcFlareLocalAI.mount($("local-root"), local, Native.phoneFiles ? Native.phoneFiles() : null); else localView.refresh();
+      if (!localView) localView = window.ArcFlareLocalAI.mount($("local-root"), local, Native.phoneFiles ? Native.phoneFiles() : null, null, canUpdate ? function () { openUpdate("v-local"); } : null); else localView.refresh();
     };
     $("pair-local").addEventListener("click", function () { if (!openLocal) return; localFrom = "pair"; openLocal(); });
     // Back goes where the person came from: the pair screen, or (after the assistant gesture) on to their computer.
     $("local-back").addEventListener("click", function () { if (localFrom === "assist") { localFrom = "pair"; boot({}); } else showPairScreen(""); });
-    $("upd-back").addEventListener("click", function () { if (!upd.busy) show(upd.back); });
     document.addEventListener("visibilitychange", function () { if (!document.hidden) onForeground(); });
     Native.onForeground(onForeground);
     Native.onAppUrl(function (url) { onDeepLink(url, now()); });

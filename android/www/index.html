@@ -32,11 +32,20 @@
   <script src="connector.js" defer></script>
   <script src="ui/localai.js" defer></script>
   <script src="ui/phoneagent.js" defer></script>
+  <script src="appupdate.js" defer></script>
   <script src="shell.js" defer></script>
 </head>
 <body>
   <noscript><p class="noscript">ArcFlare needs JavaScript turned on.</p></noscript>
   <div id="app" class="app">
+    <!-- A newer version on arcflare.net: one line, looked for at most once a day (appupdate.js) -->
+    <div id="upd-notice" class="upd-panel" role="status" hidden>
+      <p id="upd-notice-text"></p>
+      <div class="upd-btns">
+        <button id="upd-open" type="button" class="btn primary sm">Update</button>
+        <button id="upd-later" type="button" class="btn outline sm">Later</button>
+      </div>
+    </div>
     <main class="page">
 
       <!-- Starting / looking for the computer -->
@@ -150,6 +159,7 @@
           <h1 class="title">Update ArcFlare</h1>
           <p id="upd-text" class="lead center">Gets the newest version of this app from arcflare.net. No computer or sign-in needed. Android asks you before it installs.</p>
           <p id="upd-error" class="banner error" role="alert" hidden></p>
+          <label class="local-agree"><input id="upd-auto" type="checkbox"><span>Look for a new version once a day when the app is opened. It only reads the version number from arcflare.net.</span></label>
           <div class="btn-row stack-btns">
             <button id="upd-go" type="button" class="btn primary block lg">Check for an update</button>
             <button id="upd-back" type="button" class="btn outline block lg">Back</button>

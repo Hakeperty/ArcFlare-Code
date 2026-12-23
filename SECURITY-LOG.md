@@ -185,3 +185,11 @@ ArcFlare Agent's on-phone model can now also search, edit, move, copy and delete
 - **Undo:** deleted files and old texts stay in the app's private storage until 100 newer changes or 300 MB; so a file deleted this way is not gone from the phone at once. "Empty the bin" removes them, and Android backup of the app is off.
 - **Text in a file can still try to give the model orders.** Its tool tags are broken up and it is marked as information, but a small model may follow it. The limit is the approval card, and with "do not ask again" for edits, undo.
 - Not verified: a real phone, SD cards and cloud folders.
+
+## Round 5b: the apps look for their own update (2026-12-23)
+
+- **A new request nobody taps for:** when opened, at most once a day, both apps read `android.json` or `android-agent.json` from arcflare.net. Nothing is sent but the request itself (program name "ArcFlare", no phone model, no id). It can be switched off. The privacy text on the site must say so before this is published.
+- **Every check stays:** fixed address, HTTPS, no redirects, size, SHA-256, the same signing key, Android's own question. Nothing is downloaded without a tap. Tests: `onlineupdate.test.js`, `update.test.js`, `hygiene.test.js`.
+- The version's name from the manifest is shown only when it is short and plain (`OnlineUpdate.name`).
+- **One new entry in `hygiene.test.js`:** the bundled UI page now also loads `appupdate.js` (ours, in the APK), so that the update can be found when signed in. Nothing else on that list changed, and no permission was added.
+- **Run for real** on an Android 36 emulator with two debug builds under one debug key and a local copy of the manifest (address changed in that test copy only): notice, permission screen, install over the old version, Cancel, wrong checksum, broken manifest, HTTP 500, same, older, offline.

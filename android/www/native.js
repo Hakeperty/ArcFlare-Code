@@ -96,6 +96,9 @@
         openInstallSettings: function () { return p.openInstallSettings(); },
         checkOnline: function () { return p.checkOnline(); },
         downloadOnline: function () { return p.downloadOnline(); },
+        autoCheck: function () { return p.autoCheck(); },
+        setAuto: function (on) { return p.setAuto({ on: !!on }); },
+        later: function () { return p.later(); },
       };
     },
     /**

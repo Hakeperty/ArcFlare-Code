@@ -88,3 +88,25 @@ test("OnlineUpdate.java: the agent app takes only ArcFlare-Agent-android names, 
   const got = run(cases.map((c) => c[0])).slice(1);
   assert.deepEqual(got, cases.map((c) => c[1]));
 });
+
+test("OnlineUpdate.java: it looks at most once a day, tells only a newer version, and Later holds for a week", opts, () => {
+  const pkg = path.join(out, "..", "src", "net", "arcflare", "app");
+  fs.writeFileSync(path.join(pkg, "Auto.java"), `package net.arcflare.app;
+public class Auto { static void p(Object o) { System.out.println(o); } public static void main(String[] a) {
+  long H = 3600000L, D = 24 * H, now = 1000 * D;
+  p(OnlineUpdate.due(true, 0, now)); p(OnlineUpdate.due(false, 0, now)); p(OnlineUpdate.due(true, now - D + 1, now)); p(OnlineUpdate.due(true, now - D, now)); p(OnlineUpdate.due(true, now + D, now));
+  long off = OnlineUpdate.looked(false, now); p(OnlineUpdate.due(true, off, now + H - 1)); p(OnlineUpdate.due(true, off, now + H)); p(OnlineUpdate.due(true, OnlineUpdate.looked(true, now), now + H));
+  p(OnlineUpdate.tell(100, 200, 0, 0, now)); p(OnlineUpdate.tell(200, 200, 0, 0, now)); p(OnlineUpdate.tell(300, 200, 0, 0, now)); p(OnlineUpdate.tell(100, 0, 0, 0, now));
+  p(OnlineUpdate.tell(100, 200, 200, now - D, now)); p(OnlineUpdate.tell(100, 201, 200, now - D, now)); p(OnlineUpdate.tell(100, 200, 200, now - 7 * D, now));
+  p(OnlineUpdate.name("1.0.200", 200)); p(OnlineUpdate.name("<b>\u202e", 200)); p(OnlineUpdate.name(null, 200)); p(OnlineUpdate.name("1".repeat(41), 200)); } }
+`);
+  const c = spawnSync("javac", ["-d", out, path.join(pkg, "OnlineUpdate.java"), path.join(pkg, "Auto.java")], { encoding: "utf8" });
+  assert.equal(c.status, 0, c.stderr);
+  const r = spawnSync("java", ["-cp", out, "net.arcflare.app.Auto"], { encoding: "utf8" });
+  assert.deepEqual(r.stdout.trim().split("\n"), [
+    "true", "false", "false", "true", "true",
+    "false", "true", "false",   // offline: again after an hour, not a day; after a look: not
+    "true", "false", "false", "false",
+    "false", "true", "true",
+    "1.0.200", "200", "200", "200"], r.stderr);
+});

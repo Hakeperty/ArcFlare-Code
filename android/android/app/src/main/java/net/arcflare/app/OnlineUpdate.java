@@ -33,4 +33,23 @@ final class OnlineUpdate {
     }
 
     static String apkUrl(String apk) { return BASE + apk; }
+
+    // ---- looking by itself when the app is opened (AppUpdaterPlugin.autoCheck)
+    static final long HOUR = 60L * 60 * 1000, DAY = 24 * HOUR, LATER = 7 * DAY;
+
+    /** Is it time to look? At most once a day; a clock that was set back does not stop it for ever. */
+    static boolean due(boolean on, long last, long now) { return on && (last <= 0 || now < last || now - last >= DAY); }
+
+    /** What to remember as the last look: this one, or, when arcflare.net could not be reached, one that is due in an hour. */
+    static long looked(boolean reached, long now) { return reached ? now : now - DAY + HOUR; }
+
+    /** Is the version `code` told to the person? Only a newer one, and not for a week after "Later" for that same one. */
+    static boolean tell(long mine, long code, long laterCode, long laterAt, long now) {
+        return code > mine && !(code == laterCode && now >= laterAt && now - laterAt < LATER);
+    }
+
+    /** The version's name as the page shows it: short and plain, else its number. */
+    static String name(String name, long code) {
+        return name != null && name.matches("[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}") ? name : String.valueOf(code);
+    }
 }

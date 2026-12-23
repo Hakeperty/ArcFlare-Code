@@ -47,6 +47,17 @@
       <span id="conn-chip" class="chip conn" data-kind="home"><span class="conn-dot" aria-hidden="true"></span><span id="conn-text">Home network</span></span>
     </header>
 
+    <!-- The phone app's own updates from arcflare.net (appupdate.js, in the app only). -->
+    <div id="upd-panel" class="upd-panel" role="region" aria-label="App update" hidden>
+      <p id="upd-text" role="status"></p>
+      <p id="upd-error" class="banner error" role="alert" hidden></p>
+      <label id="upd-more" class="local-agree" hidden><input id="upd-auto" type="checkbox"><span>Look for a new version once a day when the app is opened. It only reads the version number from arcflare.net.</span></label>
+      <div class="upd-btns">
+        <button id="upd-go" type="button" class="btn primary sm">Update</button>
+        <button id="upd-close" type="button" class="btn outline sm">Later</button>
+      </div>
+    </div>
+
     <main class="page">
 
       <!-- Sign in -->
@@ -289,6 +300,12 @@
           <p id="app-update-text" class="dev-meta"></p>
           <p id="app-update-error" class="banner error" role="alert" hidden></p>
           <button id="app-update-btn" class="btn block" type="button">Install update</button>
+        </div>
+        <!-- Shown in the phone app only: its version, and updating it from arcflare.net. -->
+        <div id="own-app" class="card app-update" hidden>
+          <p class="dev-name">This app</p>
+          <p id="own-app-text" class="dev-meta"></p>
+          <button id="own-app-btn" class="btn outline block" type="button">Update the app</button>
         </div>
         <!-- Your account on this hub. Every change asks for the password again. -->
         <div id="account-card" class="card account-card">

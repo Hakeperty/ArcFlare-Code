@@ -64,6 +64,7 @@ function transformIndex(html) {
     '<script src="../connector.js" defer></script>',
     '<script src="../transport.js" defer></script>',
     '<script src="../relay-boot.js" defer></script>',
+    '<script src="../appupdate.js" defer></script>',
     APP_TAG,
     '<script src="../relay-chip.js" defer></script>',
   ].join("\n  ");
