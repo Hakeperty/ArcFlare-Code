@@ -53,22 +53,36 @@ test("phoneFiles: null outside the app and in a build without the agent plugin",
   assert.equal(load({ Capacitor: { registerPlugin: () => ({}) } }).N.phoneFiles(), null);
 });
 
-test("phoneFiles: exposes the six calls and nothing else", () => {
+test("phoneFiles: exposes the calls of the plugin and nothing else", () => {
   const { P } = phoneFilesBuild(["PhoneFiles"]);
-  assert.deepEqual(Object.keys(P).sort(), ["folders", "forget", "list", "pickFolder", "read", "write"]);
+  assert.deepEqual(Object.keys(P).sort(), ["changes", "copy", "find", "folders", "forget", "forgetChanges", "list", "mkdir", "move", "pickFolder", "read", "readOnly", "remove", "stat", "stopFind", "undo", "write"]);
 });
 
 test("phoneFiles: each call passes exactly the arguments the plugin takes", () => {
   const { P, seen } = phoneFilesBuild(["PhoneFiles"]);
-  P.folders(); P.pickFolder(); P.forget("content://tree/x"); P.list("content://tree/x", "a/b");
-  P.read("content://tree/x", "notes.txt"); P.write("content://tree/x", "a/notes.txt", "hello");
+  const id = "content://tree/x", id2 = "content://tree/y";
+  P.folders(); P.pickFolder(true); P.pickFolder(); P.readOnly(id); P.forget(id); P.list(id, "a/b");
+  P.read(id, "notes.txt", 7); P.stat(id, "a"); P.find(id, "", "*.txt", "milk"); P.stopFind(); P.write(id, "a/notes.txt", "hello", "abc");
+  P.mkdir(id, "d"); P.move(id, "a", id2, "b"); P.copy(id, "a", id2, "b"); P.remove(id, "a"); P.changes(); P.undo("000000000001"); P.forgetChanges();
   assert.deepEqual(seen, [
     ["folders", undefined],
-    ["pickFolder", undefined],
-    ["forget", { id: "content://tree/x" }],
-    ["list", { id: "content://tree/x", path: "a/b" }],
-    ["read", { id: "content://tree/x", path: "notes.txt" }],
-    ["write", { id: "content://tree/x", path: "a/notes.txt", content: "hello" }],
+    ["pickFolder", { write: true }],
+    ["pickFolder", { write: false }],
+    ["readOnly", { id }],
+    ["forget", { id }],
+    ["list", { id, path: "a/b" }],
+    ["read", { id, path: "notes.txt", start: 7 }],
+    ["stat", { id, path: "a" }],
+    ["find", { id, path: "", name: "*.txt", text: "milk" }],
+    ["stopFind", undefined],
+    ["write", { id, path: "a/notes.txt", content: "hello", base: "abc" }],
+    ["mkdir", { id, path: "d" }],
+    ["move", { id, path: "a", id2, to: "b" }],
+    ["copy", { id, path: "a", id2, to: "b" }],
+    ["remove", { id, path: "a" }],
+    ["changes", undefined],
+    ["undo", { change: "000000000001" }],
+    ["forgetChanges", undefined],
   ]);
 });
 

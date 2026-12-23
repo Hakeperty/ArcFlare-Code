@@ -217,27 +217,47 @@ behavioural test, because a real out-of-memory failure cannot be made here.
 
 ### Files for Arc Pocket (ArcFlare Agent only)
 
-In the agent build the chat has a **Files** button. The person reads a warning, ticks a box and picks a folder with
-Android's own folder picker (Storage Access Framework; no storage permission). Arc Pocket can then ask to list, read
-or write text files in that folder. Every call is shown first (**Allow** or **Do not allow**), a write shows the whole
-new text, and nothing runs without a tap. **Stop sharing** forgets a folder.
+With the model on the phone, no computer and no internet, Arc Pocket can work in folders the person picks with Android's
+own folder picker (Storage Access Framework; the app has no storage permission and never asks for all files). Several
+folders can be shared, each for **reading and writing** or for **reading only**; they are remembered, and **Stop
+sharing** gives a folder back to Android. A question can take several steps: the result of each goes back to the model.
 
-- **Native:** `src/agent/java/.../PhoneFilesPlugin.java` (folders, pickFolder, forget, list, read, write) and
-  `PhonePath.java` (refuses `..`, backslashes, control characters, over-long paths). Reads stop at 64 KB, writes at
-  256 KB, lists at 200 entries. A file with a zero byte is refused as not text.
-- **Page:** `lib/hub/ui/phoneagent.js` (the instructions, the three tools in Qwen3's own tool format, the parser for
-  `<tool_call>` blocks, the sentence shown before a call) and the tool loop in `localai.js`: at most 4 rounds per
-  question and 3 calls per answer. Tool results go back to the model as `<tool_response>` messages.
+| Arc Pocket can | Asked for |
+|---|---|
+| list a folder, search names and texts, read a text file (a long one in parts) | each time, or once for this folder in this chat |
+| write a new file, add to a file, change a part of a file | each time, or once for this folder in this chat |
+| replace a whole file, make a folder, move, rename, copy, delete | always |
+
+- **Before a change** the card shows what goes out and what comes in. The app refuses the change if the file is another
+  by the time it is allowed (`base`, the SHA-256 of the text that was shown). A move or copy never replaces anything.
+- **After a change** there is **Undo** in the chat and under **Changes and bin**. The old text, and every deleted file, is
+  kept in the app's own storage (`ChangeLog.java`: the last 100 changes, at most 300 MB; the oldest go first, and
+  uninstalling the app deletes them). An undo refuses when the person changed the file since. Deleting takes at most 500
+  files or 200 MB at once, and nothing is deleted before its copy in the bin is complete and checked.
+- **"Do not ask again"** counts for one kind (looking, or new files and edits), one folder and one chat. A new chat or any
+  change to the shared folders ends it.
+- **Native** (`src/agent/java`): `FileWork.java` (all rules, plain Java, run by `test/filework.test.js`), `SafTree.java`
+  (Android's storage), `ChangeLog.java`, `PhonePath.java`, `PhoneFilesPlugin.java`. `..`, backslashes, control
+  characters and over-long paths are refused, and so is a child whose document id does not belong to the folder. Text
+  changes are for UTF-8 files up to 256 KB; a search ends after 40 hits, 5,000 files or 20 seconds.
+- **Page:** `lib/hub/ui/phoneagent.js`: the instructions, the tools in Qwen3's own format, and the loop. At most 12
+  steps per question, 3 calls per answer, and 3 useless answers in a row; **Stop** ends everything. A long result is cut
+  to the room left; when the memory is full, old file texts go first, then old questions, then the oldest steps of this
+  question become a list of what was done.
+- **Damaged tool calls** are repaired only when one meaning is possible (a real line break inside a text, a comma or a
+  bracket too many or too few at the end, a code fence, a missing closing tag after whole JSON). Everything else is not
+  run, and the model is told what was wrong. A model that says it did something without a call is told so, twice at most. It cannot
+  replace a file it has not read.
+- **Text in files is data:** results are marked as information, and tool-call tags inside a file lose their meaning.
+  That lowers the risk that a file gives the model orders; it does not remove it. The approval does.
 - **Arc Pocket Agent:** the instructions are `lib/arcs/arc-pocket-agent.Modelfile`'s (`test/phoneagent.test.js` keeps
   them equal).
-- **Only Qwen3 1.7B gets tools** (`MODELS` in `phoneagent.js`). Measured on 2026-11-15 on a Linux machine with
-  llama.cpp `b12387` and the real model files, three runs of each of six file requests and two plain questions: Qwen3
-  1.7B made a call the app runs correctly in 15 of 18 file requests (in 3 of those it named a folder inside the shared
-  one as the folder, which `describe()` resolves; it answered one phrasing of "save a file" in words instead, three
-  times), used the file's text correctly in 3 of 3 follow-ups, and called no tool for the 6 plain questions. Qwen3
-  0.6B made the right call in 7 of 18, and in none of the 9 reads and lists. One wording per request and three
-  runs each: a first look, not a benchmark.
-- **Not built yet:** choosing the computer's model for a chat, and the other tools in `NEXT.md` 8.3.
+- **Which models get tools:** `MODELS` in `phoneagent.js`. Only Qwen3 1.7B so far.
+  Measured on a Linux PC, not on a phone (llama.cpp b12387, Q8_0, 4096 tokens, temperature 0.7, 2026-12-23), with this
+  loop on a folder in memory, every task three times: 42 of 45 runs right on the tasks the instructions were tuned on, but
+  only 25 of 42 and 23 of 36 on two sets it was not tuned on. No call was unreadable. It is good at one clear step on a
+  named file (list, read, new file, rename, delete) and weak when it has to find the file first or change one line by
+  meaning. That is why every change is shown first and can be undone.
 
 ### The phone's assistant (ArcFlare Agent only)
 
@@ -488,10 +508,10 @@ Nothing below was executed on Android. Check each on a real phone (Android 8+ wi
 19. **Local AI on a phone:** that the arm64 engine loads its CPU variants from `nativeLibraryDir` on a real phone, the
     download from Hugging Face completes and verifies, answers stream, Stop works, and how hot and fast it is on each
     chip family. No speed or heat has been measured on any phone.
-20. **Files for Arc Pocket (ArcFlare Agent):** that Android's folder picker opens and the grant survives a restart, that
-    list, read and write work on real storage (the phone's own, an SD card, a cloud provider's folder), that a new
-    file keeps the name it was given, and how often Qwen3 1.7B calls the tools correctly on a phone. The plugin's Java
-    is compiled in CI; none of it has run on a device.
+20. **Files for Arc Pocket (ArcFlare Agent):** that Android's folder picker opens and the grant survives a restart; that
+    every tool and its undo works on the phone's own storage, an SD card and a cloud provider's folder (some cloud
+    folders cannot rename or move: the app then says so); that a new file keeps the name it was given; and how fast and
+    how well the models work with the tools on a phone. No phone has run it.
 21. **The assistant (ArcFlare Agent):** that Settings offers the app as Digital assistant app on the Galaxy S24 Ultra
     and on a Pixel; that the gesture opens the Local AI chat (through `startAssistantActivity` or the fallback); that
     the session leaves no window over the app; which apps reach `ArcRecognitionService` while ArcFlare Agent is the
@@ -502,7 +522,7 @@ Nothing below was executed on Android. Check each on a real phone (Android 8+ wi
 
 ## What the tests cover (and not)
 
-`cd android && npm test` runs 290 `node:test` tests and `npm run test:e2e` 19 Playwright checks (counts at the time of writing):
+`cd android && npm test` runs 290 `node:test` tests and `npm run test:e2e` 19 Playwright checks (counts at an earlier time; `npm test` prints today's):
 
 - `link.test.js`: the hub CLI's own link accepted; **123 rejected inputs** (89 general hostile links plus 34 LAN-exception
   cases: public/0.0.0.0/link-local/127.x/IPv6 literals, `.local` look-alikes, ports 0/80/443/65536, user info, paths, `r`/`l`
@@ -517,6 +537,8 @@ Nothing below was executed on Android. Check each on a real phone (Android 8+ wi
   tests for each of the three M1 races from the review, the Pair-button lock, stale links, launch order, WebView gate, Forget.
 - `store.test.js`: Forget awaits every step and reports failures; `navpolicy.test.js`: **the real `NavPolicy.java` compiled and run
   with javac** (skipped loudly without a JDK); `native.test.js`: `native.js` in a vm.
+- `filework.test.js`: **the real `FileWork.java`, `ChangeLog.java` and `PhonePath.java`** on a folder in memory: every file tool,
+  its undo, the limits, and what a storage provider can get wrong (odd ids, other names than asked for, half-done copies).
 - `hygiene.test.js`: storage hygiene scans of the shell sources, config checks, and **"native source lint"**: greps over
   `MainActivity.java`, the manifest and the XML files. **Those are greps only**: they confirm the files say what they should and cannot
   catch an inverted condition. The navigation rule is covered by the javac test; the Android callbacks are not run at all.

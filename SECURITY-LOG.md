@@ -174,3 +174,14 @@ The hub validates the LAN address it puts into a pairing link with `checkPairing
 - Failures that are probably our bug now offer a bug report (asks first, terminal only, home folder, user name and tokens scrubbed). Never sent silently.
 - Pairing picked the first network adapter, which on Windows is often a virtual one (WSL, VirtualBox, Docker) the phone cannot reach. Adapters are now ranked (real Wi-Fi/Ethernet first, link-local dropped) and `arcflare phone pair` lists the alternatives and the Windows firewall hint. Not yet confirmed to be the user's failure; they have not given the symptom.
 - Issue agent: triage now runs on every issue. Auto-fix is OFF unless the repository variable AUTOFIX_AUTO is "true"; even then it only opens a pull request, never merges, and triage must have judged the issue small and not in auth, crypto or release code. Issues reach the repository through the public report form, so their text is untrusted; the human merge is the gate. The workflow needs the ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN secret: the 25 Oct triage run failed with an empty key.
+
+## Round 5: files for the agent on the phone (2026-12-23)
+
+ArcFlare Agent's on-phone model can now also search, edit, move, copy and delete in shared folders. What holds, and what checks it:
+
+- **No new permission and no all-files access.** Only folders picked in Android's own picker, each for reading only or for reading and writing. `hygiene.test.js` and `inspect-apk.js` are unchanged by this.
+- **Nothing outside a shared folder:** `..`, absolute paths, backslashes and control characters are refused, and every child a storage provider returns is checked to belong to the folder it was asked for (`PhonePath.childOk`; `phonepath.test.js`, `filework.test.js`).
+- **Nothing changes unseen:** every change is shown first; only new files and edits can be allowed ahead, for one folder in one chat, never deleting, moving or replacing. A file that changed after it was shown is not overwritten (SHA-256). Tests: `phoneagent.test.js`, `localai-ui.test.js`.
+- **Undo:** deleted files and old texts stay in the app's private storage until 100 newer changes or 300 MB; so a file deleted this way is not gone from the phone at once. "Empty the bin" removes them, and Android backup of the app is off.
+- **Text in a file can still try to give the model orders.** Its tool tags are broken up and it is marked as information, but a small model may follow it. The limit is the approval card, and with "do not ask again" for edits, undo.
+- Not verified: a real phone, SD cards and cloud folders.

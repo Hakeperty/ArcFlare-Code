@@ -54,7 +54,7 @@ test("a chip we have no entry for: settings from RAM and core speeds, never the 
   assert.equal(p.chip, "a chip we have no settings for");
   assert.equal(p.threads, 3, "the cores within 75 % of the fastest");
   assert.equal(p.recommended, "qwen3-0.6b");
-  assert.equal(p.ctx, 2048);
+  assert.equal(p.ctx, 4096, "room for the file tools, which a phone this size can use");
   assert.equal(L.profile(phone({ ramMb: 6000 })).threads, 4, "no speeds: four threads");
 });
 

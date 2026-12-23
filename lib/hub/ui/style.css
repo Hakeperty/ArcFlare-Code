@@ -1127,3 +1127,9 @@ fieldset.muted-off { opacity: 0.5; }
 .local-approve .btn { flex: 1; margin: 0; }
 .local-pre { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); font-family: var(--mono); font-size: 13px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
 .local-send { display: flex; gap: 8px; align-items: flex-end; }
+/* What a change takes away and what it brings: a line and a word besides the colour. */
+.local-diff-name { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--muted); }
+.local-pre.is-out { border-left: 4px solid var(--danger); }
+.local-pre.is-in { border-left: 4px solid var(--ok-fill); }
+.local-approve .local-ahead { flex: none; white-space: normal; }
+.local-msg.tool .btn { flex: none; margin: 0; }

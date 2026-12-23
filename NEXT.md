@@ -91,8 +91,9 @@ Next, in this order, each as its own commit:
    Still to do: sign the agent APK and put it on the site behind its own warnings (rule 9 has the signing steps;
    `site-publish.js --agent`), with its section on /android, its docs and its post.
 3. **The on-phone agent (agent build only)**: tools always run on the phone, each one shown and approved.
-   1. Files, only in folders picked with Android's folder picker: done (see "Files for Arc Pocket" in
-      `android/README.md`). Only Qwen3 1.7B gets tools; the measurements are in that section.
+   1. Files, only in folders picked with Android's folder picker: done, with search, edits shown before they happen,
+      moving, copying, a bin and undo (see "Files for Arc Pocket" in `android/README.md`, with the measurements).
+      Still to do: try it on a phone (item 20 of "Unverified on a real device" there).
    2. Next: the person picks the model for each chat, the phone's Arc Pocket or the paired computer's model when it
       can be reached.
    3. Phone actions the person finishes: open apps and links, alarms and timers, calendar events, drafted texts and

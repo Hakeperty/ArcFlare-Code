@@ -138,8 +138,8 @@
       };
     },
     /**
-     * Files for the on-phone agent (PhoneFilesPlugin.java, the agent build only): list, read and write text files, only
-     * inside folders the person picked with Android's folder picker. null in the chat build and outside the app.
+     * Files for the on-phone agent (PhoneFilesPlugin.java, the agent build only), only inside folders the person picked with
+     * Android's folder picker. Every change is kept by the app and can be undone. null in the chat build and outside the app.
      */
     phoneFiles: function () {
       var p;
@@ -147,11 +147,22 @@
       try { if (!window.Capacitor.isPluginAvailable("PhoneFiles")) return null; p = plugin("PhoneFiles"); } catch (e) { return null; }
       return {
         folders: function () { return p.folders(); },
-        pickFolder: function () { return p.pickFolder(); },
+        pickFolder: function (write) { return p.pickFolder({ write: write === true }); },
+        readOnly: function (id) { return p.readOnly({ id: id }); },
         forget: function (id) { return p.forget({ id: id }); },
         list: function (id, path) { return p.list({ id: id, path: path }); },
-        read: function (id, path) { return p.read({ id: id, path: path }); },
-        write: function (id, path, content) { return p.write({ id: id, path: path, content: content }); },
+        read: function (id, path, start) { return p.read({ id: id, path: path, start: start || 0 }); },
+        stat: function (id, path) { return p.stat({ id: id, path: path }); },
+        find: function (id, path, name, text) { return p.find({ id: id, path: path, name: name, text: text }); },
+        stopFind: function () { return p.stopFind(); },
+        write: function (id, path, content, base) { return p.write({ id: id, path: path, content: content, base: base }); },
+        mkdir: function (id, path) { return p.mkdir({ id: id, path: path }); },
+        move: function (id, path, id2, to) { return p.move({ id: id, path: path, id2: id2, to: to }); },
+        copy: function (id, path, id2, to) { return p.copy({ id: id, path: path, id2: id2, to: to }); },
+        remove: function (id, path) { return p.remove({ id: id, path: path }); },
+        changes: function () { return p.changes(); },
+        undo: function (change) { return p.undo({ change: change }); },
+        forgetChanges: function () { return p.forgetChanges(); },
       };
     },
     /** TUNNEL.md section 2: feature-detect X25519; never fall back. */

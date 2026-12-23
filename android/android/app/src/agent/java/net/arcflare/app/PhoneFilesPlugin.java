@@ -4,11 +4,7 @@ import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.UriPermission;
-import android.database.Cursor;
 import android.net.Uri;
-import android.provider.DocumentsContract;
-import android.provider.DocumentsContract.Document;
-import android.webkit.MimeTypeMap;
 
 import androidx.activity.result.ActivityResult;
 
@@ -20,288 +16,190 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
-import java.util.Locale;
+import java.io.File;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Files for the on-phone agent (agent build only): list, read and write text files. Only folders the person picked
- * with Android's folder picker; no storage permission.
+ * Files for the on-phone agent (agent build only), in folders the person picked with Android's folder picker; no storage
+ * permission. FileWork does the work and keeps every change, so it can be undone; this class connects it to Android.
  *
- *   folders()                      -> { folders: [{ id, name }] }
- *   pickFolder()                   -> { id, name }, or { cancelled: true }
- *   forget({ id })                 -> releases a folder
- *   list({ id, path })             -> { entries: [{ name, dir, size }], truncated }
- *   read({ id, path })             -> { text, bytes, truncated }
- *   write({ id, path, content })   -> { created, name, bytes }
+ *   folders()                              -> { folders: [{ id, name, write }] }
+ *   pickFolder({ write })                  -> { id, name, write }, or { cancelled: true }; write false asks for reading only
+ *   readOnly({ id }), forget({ id })       -> gives writing, or the whole folder, back to Android
+ *   list({ id, path }), read({ id, path, start }), stat({ id, path }), find({ id, path, name, text }), stopFind()
+ *   write({ id, path, content, base })     -> base: "" for a new file, else the sha stat() gave
+ *   mkdir({ id, path }), move({ id, path, id2, to }), copy({ id, path, id2, to }), remove({ id, path })
+ *   changes(), undo({ change }), forgetChanges()
  *
- * Paths are relative to the picked folder and split on "/" (PhonePath.java). Android confines the app to the picked
- * folders; this class also refuses any path that is not a plain name inside them.
+ * Paths are relative to the picked folder and split on "/" (PhonePath.java). The page shows each change and asks first.
  */
 @CapacitorPlugin(name = "PhoneFiles")
 public class PhoneFilesPlugin extends Plugin {
 
-    private static final int MAX_ENTRIES = 200;
-    private static final int MAX_READ = 64 * 1024;     // bytes
-    private static final int MAX_WRITE = 256 * 1024;   // bytes of UTF-8
+    private static final int READ = Intent.FLAG_GRANT_READ_URI_PERMISSION, WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private FileWork work;
 
-    /** A document found by walking names down from the picked folder. */
-    private static final class Found { String doc; String mime; }
+    private interface Job { Map<String, Object> run() throws Exception; }
 
     @Override
-    protected void handleOnDestroy() { io.shutdownNow(); }
+    public void load() { work = new FileWork(new ChangeLog(new File(getContext().getFilesDir(), "agent-changes"))); }
+
+    @Override
+    protected void handleOnDestroy() { work.stop = true; io.shutdown(); }   // not shutdownNow: a write in progress must end
+
+    private ContentResolver cr() { return getContext().getContentResolver(); }
 
     /** The picked folder with this id, or null: only folders Android still lists as granted to this app. */
-    private Uri tree(String id) {
+    private SafTree tree(String id) {
         if (id == null) return null;
-        for (UriPermission p : getContext().getContentResolver().getPersistedUriPermissions()) {
-            if (p.isReadPermission() && p.isWritePermission() && p.getUri().toString().equals(id)) return p.getUri();
+        for (UriPermission p : cr().getPersistedUriPermissions()) {
+            if (p.isReadPermission() && p.getUri().toString().equals(id)) return new SafTree(cr(), p.getUri(), p.isWritePermission());
         }
         return null;
     }
 
-    /** The document at `names` under the tree, or null. Each step lists the folder and matches the name exactly. */
-    private Found find(Uri tree, String[] names) {
-        ContentResolver cr = getContext().getContentResolver();
-        Found f = new Found();
-        f.doc = DocumentsContract.getTreeDocumentId(tree);
-        f.mime = Document.MIME_TYPE_DIR;
-        for (String name : names) {
-            if (!Document.MIME_TYPE_DIR.equals(f.mime)) return null;
-            String next = null, mime = null;
-            try (Cursor c = cr.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, f.doc),
-                    new String[] { Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE }, null, null, null)) {
-                while (c != null && c.moveToNext()) {
-                    if (name.equals(c.getString(1))) { next = c.getString(0); mime = c.getString(2); break; }
-                }
-            }
-            if (next == null) return null;
-            f.doc = next;
-            f.mime = mime;
+    private SafTree need(PluginCall call, String key) throws FileWork.Refused {
+        SafTree t = tree(call.getString(key));
+        if (t == null) throw new FileWork.Refused("that folder is not shared with ArcFlare Agent");
+        return t;
+    }
+
+    /** File work on its own thread. Every failure is told to the page: an exception here would close the app. */
+    private void on(PluginCall call, String what, Job job) {
+        io.execute(() -> {
+            try { call.resolve((JSObject) json(job.run())); }
+            catch (FileWork.Refused e) { call.reject(e.getMessage()); }
+            catch (Throwable e) { call.reject("could not " + what + ": " + (e.getMessage() == null ? e.toString() : e.getMessage())); }
+        });
+    }
+
+    private static Object json(Object v) {
+        if (v instanceof Map) {
+            JSObject o = new JSObject();
+            for (Map.Entry<?, ?> e : ((Map<?, ?>) v).entrySet()) o.put((String) e.getKey(), json(e.getValue()));
+            return o;
         }
-        return f;
-    }
-
-    /** The display name of a document, or the last path segment of its uri when the provider gives none. */
-    private String name(Uri tree, String doc) {
-        Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, doc);
-        try (Cursor c = getContext().getContentResolver().query(uri, new String[] { Document.COLUMN_DISPLAY_NAME }, null, null, null)) {
-            if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
-        } catch (RuntimeException e) {
-            // A folder whose storage is gone (a removed card) must still be listed, so it can be un-shared.
+        if (v instanceof List) {
+            JSArray a = new JSArray();
+            for (Object x : (List<?>) v) a.put(json(x));
+            return a;
         }
-        return uri.getLastPathSegment();
+        return v;
     }
 
-    /** { id, name } for one picked folder. */
-    private JSObject summary(Uri tree) {
-        JSObject o = new JSObject();
-        o.put("id", tree.toString());
-        o.put("name", name(tree, DocumentsContract.getTreeDocumentId(tree)));
-        return o;
-    }
+    private static Map<String, Object> summary(SafTree t) { return FileWork.map("id", t.key(), "name", t.name(), "write", t.writable()); }
 
-    /**
-     * The MIME type for a new file. A MIME type that does not match the name's extension makes the storage provider
-     * append another one (notes.md would become notes.md.txt), so the type is taken from the name.
-     */
-    private static String mimeFor(String name) {
-        int dot = name.lastIndexOf('.');
-        String ext = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
-        String mime = ext.isEmpty() ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
-        return mime != null ? mime : "application/octet-stream";
-    }
+    // ---------------------------------------------------------------- folders
 
     @PluginMethod
     public void folders(PluginCall call) {
-        io.execute(() -> {
-            try {
-                JSArray arr = new JSArray();
-                for (UriPermission p : getContext().getContentResolver().getPersistedUriPermissions()) {
-                    if (p.isReadPermission() && p.isWritePermission()) arr.put(summary(p.getUri()));
-                }
-                JSObject r = new JSObject();
-                r.put("folders", arr);
-                call.resolve(r);
-            } catch (Exception e) {
-                call.reject("could not list the folders: " + e.getMessage());
+        on(call, "list the folders", () -> {
+            List<Object> all = new java.util.ArrayList<>();
+            for (UriPermission p : cr().getPersistedUriPermissions()) {
+                if (p.isReadPermission()) all.add(summary(new SafTree(cr(), p.getUri(), p.isWritePermission())));
             }
+            return FileWork.map("folders", all);
         });
     }
 
     @PluginMethod
     public void pickFolder(PluginCall call) {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(READ | WRITE | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         try { startActivityForResult(call, i, "picked"); }
         catch (RuntimeException e) { call.reject("this phone has no folder picker: " + e.getMessage()); }
     }
 
     @ActivityCallback
     private void picked(PluginCall call, ActivityResult result) {
+        if (call == null) return;   // the app was restarted while the picker was open
         Uri uri = result.getResultCode() == Activity.RESULT_OK && result.getData() != null ? result.getData().getData() : null;
-        if (uri == null) {
-            JSObject r = new JSObject();
-            r.put("cancelled", true);
-            call.resolve(r);
-            return;
-        }
-        io.execute(() -> {
+        boolean write = Boolean.TRUE.equals(call.getBoolean("write", true));
+        on(call, "read the folder", () -> {
+            if (uri == null) return FileWork.map("cancelled", true);
+            // Reading only: writing is never kept, and given back if this folder had it before.
             try {
-                try {
-                    getContext().getContentResolver().takePersistableUriPermission(uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                } catch (SecurityException e) {
-                    call.reject("Android did not grant that folder");
-                    return;
-                }
-                call.resolve(summary(uri));
-            } catch (Exception e) {
-                call.reject("could not read the folder: " + e.getMessage());
+                cr().takePersistableUriPermission(uri, write ? READ | WRITE : READ);
+                if (!write && tree(uri.toString()) != null && tree(uri.toString()).writable()) cr().releasePersistableUriPermission(uri, WRITE);
+            } catch (SecurityException e) {
+                throw new FileWork.Refused("Android did not grant that folder" + (write ? " for writing" : ""));
             }
+            SafTree t = tree(uri.toString());
+            if (t == null) throw new FileWork.Refused("Android did not keep that folder; it may be holding too many already");
+            return summary(t);
+        });
+    }
+
+    @PluginMethod
+    public void readOnly(PluginCall call) {
+        on(call, "change the folder", () -> {
+            SafTree t = need(call, "id");
+            if (t.writable()) cr().releasePersistableUriPermission(t.tree, WRITE);
+            return FileWork.map();
         });
     }
 
     @PluginMethod
     public void forget(PluginCall call) {
-        String id = call.getString("id");
-        io.execute(() -> {
-            try {
-                Uri uri = tree(id);
-                if (uri != null) {
-                    getContext().getContentResolver().releasePersistableUriPermission(uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                }
-                call.resolve();
-            } catch (Exception e) {
-                call.reject("could not forget the folder: " + e.getMessage());
-            }
+        on(call, "forget the folder", () -> {
+            SafTree t = tree(call.getString("id"));
+            if (t != null) cr().releasePersistableUriPermission(t.tree, t.writable() ? READ | WRITE : READ);
+            return FileWork.map();
         });
     }
 
+    // ---------------------------------------------------------------- looking
+
     @PluginMethod
-    public void list(PluginCall call) {
-        String id = call.getString("id");
-        String path = call.getString("path");
-        io.execute(() -> {
-            try {
-                Uri tree = tree(id);
-                if (tree == null) { call.reject("that folder is not shared with ArcFlare Agent"); return; }
-                String[] names = PhonePath.split(path);
-                if (names == null) { call.reject("bad path"); return; }
-                Found dir = find(tree, names);
-                if (dir == null || !Document.MIME_TYPE_DIR.equals(dir.mime)) { call.reject("no such folder"); return; }
-                JSArray entries = new JSArray();
-                boolean truncated = false;
-                try (Cursor c = getContext().getContentResolver().query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, dir.doc),
-                        new String[] { Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE },
-                        null, null, null)) {
-                    while (c != null && c.moveToNext()) {
-                        if (entries.length() >= MAX_ENTRIES) { truncated = true; break; }
-                        boolean isDir = Document.MIME_TYPE_DIR.equals(c.getString(2));
-                        JSObject o = new JSObject();
-                        o.put("name", c.getString(1));
-                        o.put("dir", isDir);
-                        o.put("size", (isDir || c.isNull(3)) ? 0L : c.getLong(3));
-                        entries.put(o);
-                    }
-                }
-                JSObject r = new JSObject();
-                r.put("entries", entries);
-                r.put("truncated", truncated);
-                call.resolve(r);
-            } catch (Exception e) {
-                call.reject("could not list the folder: " + e.getMessage());
-            }
-        });
+    public void list(PluginCall call) { on(call, "list the folder", () -> work.list(need(call, "id"), call.getString("path"))); }
+
+    @PluginMethod
+    public void read(PluginCall call) { on(call, "read the file", () -> work.read(need(call, "id"), call.getString("path"), call.getInt("start", 0))); }
+
+    @PluginMethod
+    public void stat(PluginCall call) { on(call, "look at the file", () -> work.stat(need(call, "id"), call.getString("path"))); }
+
+    @PluginMethod
+    public void find(PluginCall call) {
+        on(call, "search the folder", () -> work.find(need(call, "id"), call.getString("path"), call.getString("name"), call.getString("text")));
     }
 
     @PluginMethod
-    public void read(PluginCall call) {
-        String id = call.getString("id");
-        String path = call.getString("path");
-        io.execute(() -> {
-            try {
-                Uri tree = tree(id);
-                if (tree == null) { call.reject("that folder is not shared with ArcFlare Agent"); return; }
-                String[] names = PhonePath.split(path);
-                if (names == null) { call.reject("bad path"); return; }
-                Found f = find(tree, names);
-                if (f == null || Document.MIME_TYPE_DIR.equals(f.mime)) { call.reject("no such file"); return; }
-                byte[] buf = new byte[MAX_READ];
-                int n = 0;
-                boolean truncated;
-                try (InputStream in = getContext().getContentResolver().openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, f.doc))) {
-                    if (in == null) { call.reject("could not open the file"); return; }
-                    int got;
-                    while (n < MAX_READ && (got = in.read(buf, n, MAX_READ - n)) != -1) n += got;
-                    truncated = n == MAX_READ && in.read() != -1;
-                }
-                for (int i = 0; i < n; i++) {
-                    if (buf[i] == 0) { call.reject("not a text file"); return; }
-                }
-                String text = new String(buf, 0, n, StandardCharsets.UTF_8);
-                // A cut that splits a UTF-8 character leaves one replacement character at the end: drop it.
-                if (truncated && text.endsWith("\uFFFD")) text = text.substring(0, text.length() - 1);
-                JSObject r = new JSObject();
-                r.put("text", text);
-                r.put("bytes", n);
-                r.put("truncated", truncated);
-                call.resolve(r);
-            } catch (Exception e) {
-                call.reject("could not read the file: " + e.getMessage());
-            }
-        });
-    }
+    public void stopFind(PluginCall call) { work.stop = true; call.resolve(); }
+
+    // --------------------------------------------------------------- changing
 
     @PluginMethod
     public void write(PluginCall call) {
-        String id = call.getString("id");
-        String path = call.getString("path");
-        String content = call.getString("content");
-        io.execute(() -> {
-            try {
-                Uri tree = tree(id);
-                if (tree == null) { call.reject("that folder is not shared with ArcFlare Agent"); return; }
-                if (content == null) { call.reject("nothing to write"); return; }
-                byte[] data = content.getBytes(StandardCharsets.UTF_8);
-                if (data.length > MAX_WRITE) { call.reject("too large: at most 256 KB"); return; }
-                String[] names = PhonePath.split(path);
-                if (names == null || names.length == 0) { call.reject("bad path"); return; }
-                String last = names[names.length - 1];
-                Found parent = find(tree, Arrays.copyOf(names, names.length - 1));
-                if (parent == null || !Document.MIME_TYPE_DIR.equals(parent.mime)) { call.reject("no such folder"); return; }
-                Found hit = find(tree, names);
-                if (hit != null && Document.MIME_TYPE_DIR.equals(hit.mime)) { call.reject("that is a folder"); return; }
-                ContentResolver cr = getContext().getContentResolver();
-                Uri docUri;
-                boolean created = hit == null;
-                if (created) {
-                    docUri = DocumentsContract.createDocument(cr,
-                        DocumentsContract.buildDocumentUriUsingTree(tree, parent.doc), mimeFor(last), last);
-                    if (docUri == null) { call.reject("Android could not create the file"); return; }
-                } else {
-                    docUri = DocumentsContract.buildDocumentUriUsingTree(tree, hit.doc);
-                }
-                try (OutputStream out = cr.openOutputStream(docUri, "wt")) {
-                    if (out == null) { call.reject("could not open the file"); return; }
-                    out.write(data);
-                }
-                // The provider may have changed the name it gave the file, so report the name it really has.
-                JSObject r = new JSObject();
-                r.put("created", created);
-                r.put("name", name(tree, DocumentsContract.getDocumentId(docUri)));
-                r.put("bytes", data.length);
-                call.resolve(r);
-            } catch (Exception e) {
-                call.reject("could not write the file: " + e.getMessage());
-            }
-        });
+        on(call, "write the file", () -> work.write(need(call, "id"), call.getString("path"), call.getString("content"), call.getString("base")));
     }
+
+    @PluginMethod
+    public void mkdir(PluginCall call) { on(call, "make the folder", () -> work.mkdir(need(call, "id"), call.getString("path"))); }
+
+    @PluginMethod
+    public void move(PluginCall call) {
+        on(call, "move it", () -> work.move(need(call, "id"), call.getString("path"), need(call, "id2"), call.getString("to")));
+    }
+
+    @PluginMethod
+    public void copy(PluginCall call) {
+        on(call, "copy it", () -> work.copy(need(call, "id"), call.getString("path"), need(call, "id2"), call.getString("to")));
+    }
+
+    @PluginMethod
+    public void remove(PluginCall call) { on(call, "delete it", () -> work.delete(need(call, "id"), call.getString("path"))); }
+
+    @PluginMethod
+    public void changes(PluginCall call) { on(call, "read the list of changes", () -> FileWork.map("changes", work.changes())); }
+
+    @PluginMethod
+    public void undo(PluginCall call) { on(call, "undo it", () -> work.undo(this::tree, call.getString("change"))); }
+
+    @PluginMethod
+    public void forgetChanges(PluginCall call) { on(call, "empty the bin", () -> { work.forgetChanges(); return FileWork.map(); }); }
 }
