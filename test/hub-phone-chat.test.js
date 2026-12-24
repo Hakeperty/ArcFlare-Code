@@ -29,9 +29,11 @@ async function model(t, { out = sse({ reasoning_content: "hm" }, { content: "Ro"
 }
 function phoneChat(port, o = {}) {
   const asked = [];
-  const c = new PhoneChat({ backend: async (arg) => { asked.push(arg); return { port, model: "m", nCtx: 4096, modelRef: "m", sampling: { temperature: 0.5 } }; }, status: async () => o.now || { modelRef: null, running: false }, ...o });
+  const c = new PhoneChat({ backend: async (arg) => { asked.push(arg); return { port, model: "m", nCtx: 4096, modelRef: "m", sampling: { temperature: 0.5 } }; }, status: async () => o.now || { modelRef: null, running: false }, arcs: ARCS, ...o });
   return Object.assign(c, { asked });
 }
+const X = { id: "arc-x", name: "Arc X", focus: "F", prompt: "SECRET ORDERS", sampling: { temperature: 0.2 }, bases: [{ slug: "b", ref: "o/base-GGUF:Q4", gb: 4 }] };
+const ARCS = { ...require("../lib/arcs"), all: () => [X] };
 async function all(c, who, id) {
   let text = "";
   for (;;) { const r = await c.read(who, id, text.length, 2000); text += r.text; if (r.done) return { text, error: r.error }; }
@@ -82,6 +84,26 @@ test("a chat too long for the model says so; another failure names no more than 
   c.stopAll();
 });
 
+test("an Arc: its instructions go to the model and never to the phone, with its own base when no model is in use", async (t) => {
+  const m = await model(t);
+  const c = phoneChat(m.port, { models: () => [{ id: "base:q4", file: "/m/models--o--base-GGUF/x.gguf" }] });
+  const a = c.start("me", ASK, 100, { arc: "arc-x" });
+  const r = await all(c, "me", a.id);
+  assert.doesNotMatch(JSON.stringify([a, r, await c.status()]), /SECRET/);
+  assert.deepStrictEqual(c.asked, [{ modelRef: "base:q4" }]);
+  assert.match(m.seen.bodies[0].messages[0].content, /^SECRET ORDERS[\s\S]*plain conversation with no tools/);
+  assert.deepStrictEqual(m.seen.bodies[0].messages.slice(1), [ASK[1]]);
+  assert.strictEqual(m.seen.bodies[0].temperature, 0.2);
+  // With the phone's tools, what the phone says about them comes after the Arc's own instructions.
+  await all(c, "me", c.start("me", [{ role: "system", content: "# Tools of the phone" }, ASK[1]], 100, { arc: "arc-x", tools: true }).id);
+  assert.match(m.seen.bodies[1].messages[0].content, /^SECRET ORDERS[\s\S]*ArcFlare Agent app[\s\S]*# Tools of the phone$/);
+  const busy = phoneChat(m.port, { now: { modelRef: "big", running: true }, models: () => [{ id: "base:q4", file: "/m/models--o--base-GGUF/x.gguf" }] });
+  await all(busy, "me", busy.start("me", ASK, 100, { arc: "arc-x" }).id);
+  assert.deepStrictEqual(busy.asked, [{ modelRef: "big" }], "a model in use is not swapped");
+  for (const arc of ["nope", 5, {}, "../x", ["arc-x"]]) assert.throws(() => c.start("me", ASK, 100, { arc }), { status: 400 });
+  c.stopAll(); busy.stopAll();
+});
+
 // ---- over the hub's API
 function serve(t, role, chat) {
   const sessions = { t1: { user: { username: "alice", role }, session: { id: "s1" }, csrf: "c1" }, t2: { user: { username: "bob", role }, session: { id: "s2" }, csrf: "c1" } };
@@ -112,7 +134,7 @@ test("/api/phone-chat: owners only, signed in, with the CSRF token, and each acc
   assert.strictEqual((await call("POST", "/api/phone-chat", { messages: ASK }, { csrf: "x" })).status, 403);
   assert.strictEqual((await call("POST", "/api/phone-chat", { messages: "x" })).status, 400);
   assert.strictEqual(chat.asked.length, 0, "no refused request reached the model");
-  assert.deepStrictEqual((await call("GET", "/api/phone-chat")).json, { model: null, running: false });
+  assert.deepStrictEqual((await call("GET", "/api/phone-chat")).json, { model: null, running: false, arcs: [{ id: "arc-x", name: "Arc X", focus: "F", description: "" }] }, "never an Arc's instructions");
   const { id } = (await call("POST", "/api/phone-chat", { messages: ASK, maxTokens: 50 })).json;
   assert.strictEqual((await call("GET", `/api/phone-chat/${id}`, null, { sid: "t2" })).status, 404);
   assert.strictEqual((await call("POST", `/api/phone-chat/${id}/stop`, {}, { sid: "t2" })).status, 404);
