@@ -114,7 +114,7 @@
         cancelDownload: function () { return p.cancelDownload(); },
         remove: function (id) { return p.remove({ id: id }); },
         load: function (o) { return p.load({ id: o.id, threads: o.threads, ctx: o.ctx }); },
-        chat: function (o) { return p.chat({ messages: o.messages, maxTokens: o.maxTokens }); },
+        chat: function (o) { return p.chat({ messages: o.messages, maxTokens: o.maxTokens, think: !!o.think }); },
         stop: function () { return p.stop(); },
         unload: function () { return p.unload(); },
         on: function (event, fn) {

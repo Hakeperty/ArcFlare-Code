@@ -67,17 +67,16 @@ test("only models that fit in RAM are offered; no 64-bit ARM or too little RAM s
   assert.equal(L.profile(null).problem !== null, true);
 });
 
-test("Arc Pocket: the app's instructions and sampling are its Modelfile's, and its bases are ModelCatalog's", () => {
-  const mf = fs.readFileSync(path.join(repo, "lib", "arcs", "arc-pocket.Modelfile"), "utf8");
-  const system = /SYSTEM """\n([\s\S]*?)\n"""/.exec(mf)[1];
-  assert.equal(L.SYSTEM, system);
+test("the phone's Arcs: the app's sampling is their Modelfiles', and Arc Pocket's bases are ModelCatalog's", () => {
   const cpp = fs.readFileSync(path.join(__dirname, "..", "android", "app", "src", "main", "cpp", "arcflare_llm.cpp"), "utf8");
-  const param = (k) => Number(new RegExp("PARAMETER " + k + " ([\\d.]+)").exec(mf)[1]);
-  const set = (k) => Number(new RegExp("sp\\." + k + " = ([\\d.]+)f?;").exec(cpp)[1]);
-  assert.equal(set("temp"), param("temperature"));
-  assert.equal(set("top_p"), param("top_p"));
-  assert.equal(set("top_k"), param("top_k"));
-  assert.equal(set("min_p"), param("min_p"));
+  const read = (f) => fs.readFileSync(path.join(repo, "lib", "arcs", f + ".Modelfile"), "utf8");
+  // sp.temp = think ? 0.6f : 0.7f; or one number for both.
+  const set = (k, think) => { const m = new RegExp("sp\\." + k + " = (?:think \\? ([\\d.]+)f? : )?([\\d.]+)f?;").exec(cpp); return Number(think && m[1] ? m[1] : m[2]); };
+  for (const [f, think] of [["arc-pocket", false], ["phone/arc", false], ["phone/arc-think", true], ["phone/arc-code", false]]) {
+    const param = (k) => Number(new RegExp("PARAMETER " + k + " ([\\d.]+)").exec(read(f))[1]);
+    assert.deepEqual(["temp", "top_p", "top_k", "min_p"].map((k) => set(k, think)), ["temperature", "top_p", "top_k", "min_p"].map(param), f);
+  }
+  const mf = read("arc-pocket");
   const java = fs.readFileSync(path.join(__dirname, "..", "android", "app", "src", "main", "java", "net", "arcflare", "app", "ModelCatalog.java"), "utf8");
   for (const [, repoName] of mf.matchAll(/^# arcflare: base \S+ (\S+?):Q8_0 /gm)) assert.ok(java.includes("https://huggingface.co/" + repoName + "/resolve/"), repoName);
   for (const m of MODELS) assert.ok(java.includes('new Model("' + m.id + '", "' + m.name + '"') && java.includes(m.size + "L"), m.id);

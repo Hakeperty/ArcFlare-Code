@@ -21,10 +21,10 @@ final class LlamaEngine {
         started = true;
     }
 
-    static String begin(String[] roles, String[] contents, int maxTokens) {
+    static String begin(String[] roles, String[] contents, int maxTokens, boolean think) {
         byte[][] b = new byte[contents.length][];
         for (int i = 0; i < contents.length; i++) b[i] = contents[i].getBytes(StandardCharsets.UTF_8);
-        return nBegin(roles, b, maxTokens);
+        return nBegin(roles, b, maxTokens, think);
     }
 
     /** The next piece of the answer, "" while a character is incomplete, null at the end. */
@@ -36,7 +36,7 @@ final class LlamaEngine {
     static native void nInit(String nativeLibDir);
     static native String nSystemInfo();
     static native String nLoad(String path, int threads, int nCtx);
-    static native String nBegin(String[] roles, byte[][] contents, int maxTokens);
+    static native String nBegin(String[] roles, byte[][] contents, int maxTokens, boolean think);
     static native byte[] nNext();
     static native boolean nFailed();
     static native void nStop();

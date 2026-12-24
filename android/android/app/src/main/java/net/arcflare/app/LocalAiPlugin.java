@@ -208,6 +208,7 @@ public class LocalAiPlugin extends Plugin {
         if (loaded == null) { call.reject("no model is loaded"); return; }
         JSArray msgs = call.getArray("messages");
         int maxTokens = Math.max(16, Math.min(2048, call.getInt("maxTokens", 512)));
+        boolean think = Boolean.TRUE.equals(call.getBoolean("think", false));
         if (msgs == null || msgs.length() == 0) { call.reject("no messages"); return; }
         String[] roles = new String[msgs.length()], contents = new String[msgs.length()];
         for (int i = 0; i < msgs.length(); i++) {
@@ -219,7 +220,7 @@ public class LocalAiPlugin extends Plugin {
         }
         onEngine(call, () -> {
             long t0 = System.currentTimeMillis();
-            String err = LlamaEngine.begin(roles, contents, maxTokens);
+            String err = LlamaEngine.begin(roles, contents, maxTokens, think);
             JSObject r = new JSObject();
             if (err != null) { r.put("error", err); call.resolve(r); return; }
             int tokens = 0;

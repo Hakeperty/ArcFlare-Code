@@ -2,7 +2,7 @@
 //
 // The token loop follows llama.cpp's examples/llama.android (lib/src/main/cpp/ai_chat.cpp at b12387), MIT License,
 // Copyright (c) 2023-2026 The ggml authors. Written again for this app: each turn gets the whole conversation and
-// reuses whatever prefix is still in the cache, thinking is switched off, text crosses JNI as UTF-8 bytes (JNI's own
+// reuses whatever prefix is still in the cache, thinking is off unless the page asks for it, text crosses JNI as UTF-8 bytes (JNI's own
 // "modified UTF-8" would break emoji), and a flag stops an answer between two tokens.
 #include <jni.h>
 #include <android/log.h>
@@ -63,6 +63,18 @@ static size_t complete_utf8(const std::string &s) {
     return n;
 }
 
+/** A fresh sampler. The sampling of the phone's Arcs (lib/arcs; android/test/localai.test.js keeps them equal), which is Qwen3's
+ *  own advice for answers without and with thinking. shortcut: for every model, until a second family is added. */
+static void set_sampling(bool think) {
+    if (g_smpl) { common_sampler_free(g_smpl); g_smpl = nullptr; }
+    common_params_sampling sp;
+    sp.temp = think ? 0.6f : 0.7f;
+    sp.top_p = think ? 0.95f : 0.8f;
+    sp.top_k = 20;
+    sp.min_p = 0.0f;
+    g_smpl = common_sampler_init(g_model, sp);
+}
+
 static void free_all() {
     if (g_smpl) { common_sampler_free(g_smpl); g_smpl = nullptr; }
     g_tmpls.reset();
@@ -106,14 +118,7 @@ Java_net_arcflare_app_LlamaEngine_nLoad(JNIEnv *env, jclass, jstring jpath, jint
     // An exception must not leave a JNI call: the app would abort. A model whose template or sampler fails is refused.
     try {
         g_tmpls = common_chat_templates_init(g_model, "");
-        // Arc Pocket's sampling (lib/arcs/arc-pocket.Modelfile; android/test/localai.test.js keeps them equal), which is
-        // Qwen3's own advice for chat without thinking. shortcut: one set for every model, until a second family is added.
-        common_params_sampling sp;
-        sp.temp = 0.7f;
-        sp.top_p = 0.8f;
-        sp.top_k = 20;
-        sp.min_p = 0.0f;
-        g_smpl = common_sampler_init(g_model, sp);
+        set_sampling(false);
     } catch (const std::exception &e) {
         free_all();
         return env->NewStringUTF((std::string("the model could not be set up: ") + e.what()).c_str());
@@ -126,16 +131,16 @@ Java_net_arcflare_app_LlamaEngine_nLoad(JNIEnv *env, jclass, jstring jpath, jint
 }
 
 /**
- * Starts an answer to the conversation (roles[i], UTF-8 contents[i]). Tokens already in the cache from the previous
+ * Starts an answer to the conversation (roles[i], UTF-8 contents[i]). think: the model reasons first, in <think> tags. Tokens already in the cache from the previous
  * turn are kept up to the first difference. null when ready, else what went wrong.
  */
 extern "C" JNIEXPORT jstring JNICALL
-Java_net_arcflare_app_LlamaEngine_nBegin(JNIEnv *env, jclass, jobjectArray roles, jobjectArray contents, jint max_tokens) {
+Java_net_arcflare_app_LlamaEngine_nBegin(JNIEnv *env, jclass, jobjectArray roles, jobjectArray contents, jint max_tokens, jboolean think) {
     std::lock_guard<std::mutex> lock(g_mu);
     if (!g_ctx) return env->NewStringUTF("no model is loaded");
     common_chat_templates_inputs in;
     in.use_jinja = true;
-    in.enable_thinking = false;
+    in.enable_thinking = think;
     in.add_generation_prompt = true;
     jsize n = env->GetArrayLength(roles);
     for (jsize i = 0; i < n; i++) {
@@ -153,6 +158,7 @@ Java_net_arcflare_app_LlamaEngine_nBegin(JNIEnv *env, jclass, jobjectArray roles
     common_chat_params p;
     try {
         p = common_chat_templates_apply(g_tmpls.get(), in);
+        set_sampling(think);
     } catch (const std::exception &e) {
         return env->NewStringUTF((std::string("the model's chat template failed: ") + e.what()).c_str());
     } catch (...) {
@@ -168,6 +174,7 @@ Java_net_arcflare_app_LlamaEngine_nBegin(JNIEnv *env, jclass, jobjectArray roles
         first = false;
     }
     const int n_ctx = (int) llama_n_ctx(g_ctx);
+    if (!g_smpl) return env->NewStringUTF("could not set up sampling");
     if (toks.empty()) return env->NewStringUTF("nothing to answer");
     if ((int) toks.size() + max_tokens > n_ctx) return env->NewStringUTF("TOO_LONG");
     size_t keep = 0;
@@ -184,7 +191,6 @@ Java_net_arcflare_app_LlamaEngine_nBegin(JNIEnv *env, jclass, jobjectArray roles
         }
         g_cached.insert(g_cached.end(), toks.begin() + (long) i, toks.begin() + (long) i + len);
     }
-    common_sampler_reset(g_smpl);
     g_left = max_tokens;
     g_pending.clear();
     g_stop = false;
