@@ -3,7 +3,6 @@
 # arcflare: description Writes small programs on the phone, in ArcProof unless you name another language. It cannot run them; your computer can check them.
 # arcflare: side standard
 # arcflare: group task
-# arcflare: base qwen3-1-7b Qwen/Qwen3-1.7B-GGUF:Q8_0 2GB Apache-2.0
 # arcflare: base qwen3-4b Qwen/Qwen3-4B-GGUF:Q4_K_M 3GB Apache-2.0
 
 FROM Qwen/Qwen3-4B-GGUF:Q4_K_M

@@ -32,7 +32,7 @@ const FAKE = () => {
     remove: async (id) => { calls.push(["remove", id]); models.find((x) => x.id === id).downloaded = false; if (window.__partial === id) window.__partial = null; },
     load: async (o) => { calls.push(["load", o.id, o.threads, o.ctx]); window.__loaded = o.id; },
     chat: async (o) => {
-      calls.push(["chat", o.messages.map((m) => m.role).join(","), o.maxTokens, o.messages[0].content, o.messages.at(-1).content]);
+      calls.push(["chat", o.messages.map((m) => m.role).join(","), o.maxTokens, o.messages[0].content, o.messages.at(-1).content, ...(o.think ? ["think"] : [])]);
       const r = window.__chatResults.shift();
       if (r && r.say === undefined) return r;
       // r.say: the text to stream, in four pieces; otherwise the fixed answer.
@@ -72,7 +72,7 @@ const FILES = () => {
   };
 };
 
-async function open(t, { scheme = "light", files = false, folders = [], mcp = null, ram = 7600, have = [], computer = false, wait = "Before you download" } = {}) {
+async function open(t, { scheme = "light", files = false, folders = [], mcp = null, ram = 7600, have = [], computer = false, prover, wait = "Before you download" } = {}) {
   const browser = await pw.chromium.launch();
   t.after(() => browser.close());
   const page = await (await browser.newContext({ ...pw.devices["Pixel 7"], colorScheme: scheme })).newPage();
@@ -96,13 +96,21 @@ async function open(t, { scheme = "light", files = false, folders = [], mcp = nu
     }, mcp);
   }
   // The hub's /api/phone-chat: each answer in window.__computer streams in two reads.
+  await page.evaluate((v) => { window.__prover = v; window.__checks = []; }, prover);
   if (computer) await page.evaluate(() => {
     const jobs = {}; let n = 0;
     window.__computer = [];
     window.__api = async (method, p, body) => {
       window.__calls.push(["api", method, p, body]);
       if (window.__computerOff) throw Object.assign(new Error("Cannot reach the hub. Check the connection."), { status: 0 });
-      if (p === "/api/phone-chat" && method === "GET") return { model: "qwen3:14b", running: true };
+      if (p === "/api/phone-chat" && method === "GET") return { model: "qwen3:14b", running: true, arcs: [{ id: "arc", name: "Arc", focus: "Everyday assistant", description: "The general one." }, { id: "arc-code", name: "Arc Code", focus: "Coding agent", description: "Writes programs." }] };
+      if (p === "/api/arcproof-check") {
+        if (window.__prover === undefined) throw Object.assign(new Error("Not found"), { status: 404 });
+        if (method === "GET") return { version: window.__prover };
+        const r = window.__checks.shift();
+        if (r.fails) throw new Error(r.fails);
+        return r;
+      }
       if (p === "/api/phone-chat") { const id = "a" + ++n; jobs[id] = window.__computer.shift() ?? "Rome."; return { id }; }
       const m = /^\/api\/phone-chat\/(\w+)(\/stop)?(?:\?after=(\d+))?/.exec(p);
       if (m[2]) return { ok: true };
@@ -111,6 +119,7 @@ async function open(t, { scheme = "light", files = false, folders = [], mcp = nu
       return { text: at < half ? all.slice(at, half) : all.slice(at), thinking: false, loading: null, done: at >= half, error: null };
     };
   });
+  await page.addScriptTag({ path: path.join(UI, "phonearcs.js") });
   await page.addScriptTag({ path: path.join(UI, "localai.js") });
   await page.evaluate(() => { window.__view = window.ArcFlareLocalAI.mount(document.getElementById("root"), window.__native, window.__files || null, window.__mcp || null, null, window.__api ? window.ArcFlareLocalAI.computerModel(window.__api) : null); });
   await (have.length ? page.getByPlaceholder("Message") : page.getByText(wait)).waitFor();
@@ -136,11 +145,11 @@ test("Local AI: the notice says what it costs, and nothing downloads until the b
   const page = await open(t);
   const text = await page.locator("#root").innerText();
   for (const s of ["Size:", "Heat and battery:", "Speed:", "Memory:", "Mistakes:", "Use Wi-Fi if you pay for mobile data", "goes when you uninstall ArcFlare",
-    "Snapdragon 8 Gen 2", "Arc Pocket on Qwen3 1.7B (1.8 GB), suggested for this phone"]) assert.ok(text.includes(s), s);
+    "Snapdragon 8 Gen 2", "Qwen3 1.7B (1.8 GB), suggested for this phone, for Arc Pocket, Arc Think"]) assert.ok(text.includes(s), s);
   await page.getByRole("button", { name: /^Download Qwen3 1\.7B/ }).click();
   await page.getByText("Tick the box first").waitFor();
   assert.deepStrictEqual(await calls(page), []);
-  await page.getByLabel("Arc Pocket on Qwen3 0.6B").check();
+  await page.getByLabel(/^Qwen3 0\.6B/).check();
   await page.getByLabel(/I understand/).check();
   await page.getByRole("button", { name: "Download Qwen3 0.6B (0.64 GB)" }).click();
   await page.getByPlaceholder("Message").waitFor();
@@ -434,7 +443,7 @@ test("Local AI: the person picks the model for a chat; another one starts a new 
   await ask("a");
   await page.getByRole("button", { name: "Chat options" }).click();
   await page.getByText("Qwen3 0.6B, cannot use files").waitFor();
-  await page.getByLabel("Qwen3 4B").click();
+  await page.locator("#lu-qwen3-4b").click();
   await page.getByText("Qwen3 4B, on this device").waitFor();
   assert.strictEqual(await page.locator(".local-msg").count(), 0, "a new chat");
   await ask("b");
@@ -465,7 +474,8 @@ test("Local AI: with the computer's model the tools still run on the phone, and 
   const c = await calls(page);
   assert.ok(!c.some((x) => x[0] === "chat" || x[0] === "load"));
   const sent = c.filter((x) => x[0] === "api" && x[1] === "POST" && x[2] === "/api/phone-chat")[0][3];
-  assert.deepStrictEqual(Object.keys(sent).sort(), ["maxTokens", "messages"]);
+  assert.deepStrictEqual(Object.keys(sent).sort(), ["arc", "maxTokens", "messages", "tools"]);
+  assert.deepStrictEqual([sent.arc, sent.tools], [null, true]);
   assert.ok(sent.messages.every((m) => Object.keys(m).join() === "role,content"));
   // The next chat is on the phone again.
   await page.getByRole("button", { name: "New chat" }).click();
@@ -497,15 +507,15 @@ test("Local AI: Stop ends the computer's answer there too", { skip }, async (t) 
   assert.strictEqual(await page.getByText("Thinking...").count(), 0);
 });
 
-test("Local AI: a phone too small for a model can use the computer's; the chat app without files is not offered it", { skip }, async (t) => {
+test("Local AI: a phone too small for a model can use the computer's; the chat app is offered it too, by choice only", { skip }, async (t) => {
   const page = await open(t, { files: true, folders: NOTES, ram: 2000, computer: true, wait: "too little memory" });
   await page.getByRole("button", { name: "Chat with your computer's model" }).click();
   await page.getByText("qwen3:14b, on your computer").waitFor();
   const chat = await open(t, { have: ["qwen3-1.7b"], computer: true });
   await chat.getByRole("button", { name: "Chat options" }).click();
   await chat.getByText("Models and storage").waitFor();
-  assert.strictEqual(await chat.getByLabel(/Your computer's model/).count(), 0);
-  assert.ok(!(await calls(chat)).some((c) => c[0] === "api"));
+  await chat.getByLabel(/Your computer's model/).waitFor();
+  assert.ok(!(await calls(chat)).some((c) => c[0] === "api" && c[1] === "POST"), "nothing is sent before it is chosen");
 });
 
 test("Local AI: Qwen3 4B is offered with 12 GB only, and never suggested", { skip }, async (t) => {
@@ -808,4 +818,132 @@ test("Local AI: Changes and bin lists the changes, takes one back, and empties",
   assert.strictEqual((await disk(page))["todo.txt"], "buy milk\ncall Anna");
   await page.getByRole("button", { name: "Empty the bin and forget these changes" }).click();
   await page.getByText("Nothing to undo.").waitFor();
+});
+
+// ---- the Arcs, and programs in ArcProof
+const PROGRAM = "fn larger(a: i32, b: i32) -> (r: i32)\n  ensures r >= a and r >= b\n{\n  if a > b { return a; }\n  return b;\n}\n\nfn main(a: i32, b: i32) {\n  print(larger(a, b));\n}";
+const says = (code) => ({ say: "Here it is.\n\n```arcproof\n" + code + "\n```\n\nIt prints the larger one." });
+const REFUSED = { proven: false, version: "0.4.0", problems: [{ code: "AP0303", line: 5, text: "this return breaks an ensures" }], text: "Line 5: AP0303 this return breaks an ensures" };
+const PROVEN = { proven: true, version: "0.4.0", problems: [], text: "" };
+const send = async (page, q) => { await page.getByPlaceholder("Message").fill(q); await page.getByRole("button", { name: "Send" }).click(); await page.getByRole("button", { name: "Send" }).waitFor(); };
+
+test("the Arcs: each says what it is for and what it runs on; one this phone cannot run is off; a choice starts a new chat with its own instructions", { skip }, async (t) => {
+  const page = await open(t, { have: ["qwen3-1.7b"] });
+  await send(page, "a");
+  await page.getByRole("button", { name: "Chat options" }).click();
+  const sheet = page.getByRole("dialog", { name: "Chat options" });
+  const text = await sheet.innerText();
+  for (const s of ["Arc for this chat", "Maths, logic and trade-offs", "Runs on Qwen3 1.7B (1.8 GB, Apache-2.0)", "Needs Qwen3 4B: this phone has too little memory for it."]) assert.ok(text.includes(s), s);
+  assert.ok(await page.locator("#la-arc").isDisabled());
+  assert.ok(await page.locator("#la-arc-pocket").isChecked());
+  await page.locator("#la-arc-think").click();
+  await page.getByRole("heading", { name: "Arc Think" }).waitFor();
+  assert.strictEqual(await page.locator(".local-msg").count(), 0, "a new chat");
+  await page.evaluate(() => window.__chatResults.push({ say: "<think>\n3 for 10 is 3.33 each\n</think>\n\n5 for 16 is cheaper." }));
+  await send(page, "Is 3 for 10 cheaper than 5 for 16?");
+  assert.strictEqual(await page.locator(".local-msg.assistant").innerText(), "5 for 16 is cheaper.", "the thinking is not shown or kept");
+  const c = (await calls(page)).filter((x) => x[0] === "chat").at(-1);
+  assert.match(c[3], /^You are Arc Think, /);
+  assert.strictEqual(c[5], "think");
+  assert.strictEqual(c[2], 2048);
+  await page.evaluate(() => window.__chatResults.push({ say: "<think>\nhm" }));
+  await send(page, "and now?");
+  assert.match(await page.locator(".local-msg.assistant").last().innerText(), /still thinking when its room/);
+});
+
+test("an Arc whose model is not here goes to that download, and is the one that answers after it", { skip }, async (t) => {
+  const page = await open(t, { have: ["qwen3-0.6b"] });
+  await page.getByRole("button", { name: "Chat options" }).click();
+  await page.locator("#la-arc-think").click();
+  await page.getByRole("button", { name: /^Download Qwen3 1\.7B/ }).waitFor();
+  assert.deepStrictEqual(await calls(page), [], "nothing is downloaded yet");
+  await page.getByLabel(/I understand/).check();
+  await page.getByRole("button", { name: /^Download Qwen3 1\.7B/ }).click();
+  await page.getByRole("heading", { name: "Arc Think" }).waitFor();
+  await page.getByText("Qwen3 1.7B, on this device").waitFor();
+});
+
+test("programs: the guide goes along only when one is asked for in ArcProof, and the smallest model never gets it", { skip }, async (t) => {
+  const page = await open(t, { have: ["qwen3-0.6b", "qwen3-1.7b"] });
+  const system = async (q) => { await page.getByRole("button", { name: "New chat" }).click(); await send(page, q); return (await calls(page)).filter((x) => x[0] === "chat").at(-1); };
+  assert.doesNotMatch((await system("What is the capital of France?"))[3], /ArcProof/);
+  const asked = await system("Write a program that adds two numbers");
+  assert.match(asked[3], /^You are Arc Pocket[\s\S]*## ArcProof/);
+  assert.strictEqual(asked[2], 800);
+  await page.getByText("at best 3 of 20 in our tests").waitFor();   // it says so itself
+  assert.doesNotMatch((await system("Write a program in Python that adds two numbers"))[3], /ArcProof/);
+  await page.getByRole("button", { name: "Chat options" }).click();
+  await page.locator("#lu-qwen3-0\\.6b").click();
+  assert.doesNotMatch((await system("Write a program that adds two numbers"))[3], /ArcProof/);
+  await page.getByText("does not know ArcProof").waitFor();
+});
+
+test("a program says not checked until the compiler on the computer proved it, and only a tap sends it there", { skip }, async (t) => {
+  const page = await open(t, { have: ["qwen3-1.7b"], computer: true, prover: "0.4.0" });
+  await page.evaluate((r) => window.__chatResults.push(r), says(PROGRAM));
+  await send(page, "Write a program that prints the larger of two numbers");
+  const row = page.locator(".local-proof");
+  assert.match(await row.innerText(), /^Not checked\./);
+  assert.ok(!(await calls(page)).some((c) => c[0] === "api" && c[1] === "POST"), "nothing went to the computer");
+  await page.evaluate((r) => window.__checks.push(r), PROVEN);
+  await page.getByRole("button", { name: "Check on your computer" }).click();
+  await page.getByText(/^Proven by ArcProof 0\.4\.0 on your computer/).waitFor();
+  assert.deepStrictEqual((await calls(page)).filter((c) => c[0] === "api" && c[1] === "POST"), [["api", "POST", "/api/arcproof-check", { source: PROGRAM }]], "the text of the program and nothing else");
+  // A check that did not finish proves nothing.
+  await page.evaluate((r) => { window.__chatResults.push(r); window.__checks.push({ fails: "The check took too long, so it was stopped. The program is not checked." }); }, says(PROGRAM + "\n"));
+  await send(page, "again");
+  await page.getByRole("button", { name: "Check on your computer" }).click();
+  await page.getByText("Not checked. The check took too long").waitFor();
+});
+
+test("a refused program: the model may repair it, each version is checked, and it ends when proven or after three tries", { skip }, async (t) => {
+  const page = await open(t, { have: ["qwen3-1.7b"], computer: true, prover: "0.4.0" });
+  await page.evaluate(({ a, b, bad, ok }) => { window.__chatResults.push(a, b); window.__checks.push(bad, ok); }, { a: says(PROGRAM.replace("return b", "return a")), b: says(PROGRAM), bad: REFUSED, ok: PROVEN });
+  await send(page, "Write a program that prints the larger of two numbers");
+  await page.getByRole("button", { name: "Check on your computer" }).click();
+  await page.getByText("Not proven. Line 5: this return breaks an ensures (AP0303).").waitFor();
+  await page.getByRole("button", { name: /^Repair and check again/ }).click();
+  await page.getByText(/^Proven by ArcProof/).waitFor();
+  assert.strictEqual(await page.getByRole("button", { name: /^Repair and check again/ }).count(), 0, "nothing left to repair");
+  const told = (await calls(page)).filter((c) => c[0] === "chat").at(-1);
+  assert.match(told[4], /^(<tool_response>\n)?The ArcProof compiler refused the program:\nLine 5: AP0303/);
+  assert.match(told[3], /## ArcProof/);
+  // Three tries that all fail.
+  await page.getByRole("button", { name: "New chat" }).click();
+  await page.evaluate(({ a, bad }) => { for (let i = 0; i < 4; i++) { window.__chatResults.push({ say: a.say.replace("larger one", "one " + i).replace("fn main", "\n".repeat(i) + "fn main") }); window.__checks.push(structuredClone(bad)); } }, { a: says(PROGRAM), bad: REFUSED });
+  await send(page, "Write a program that prints the larger of two numbers");
+  await page.getByRole("button", { name: "Check on your computer" }).click();
+  await page.getByRole("button", { name: /^Repair and check again/ }).click();
+  await page.getByText(/could not repair it in 3 tries/).waitFor();
+  assert.strictEqual(await page.getByRole("button", { name: /^Repair and check again/ }).count(), 0);
+  assert.strictEqual(await page.evaluate(() => window.__checks.length), 0);
+});
+
+test("ArcFlare Agent saves a program as an .arcp file in a shared folder, after the same card as every change", { skip }, async (t) => {
+  const page = await open(t, { files: true, folders: [{ id: "tree-1", name: "Notes", write: true }, { id: "tree-2", name: "Papers", write: false }], have: ["qwen3-1.7b"] });
+  await page.evaluate((r) => window.__chatResults.push(r), says(PROGRAM));
+  await send(page, "Write a program that prints the larger of two numbers");
+  assert.match((await calls(page)).filter((c) => c[0] === "chat").at(-1)[3], /## ArcProof[\s\S]*# Tools/);
+  assert.match(await page.locator(".local-proof").innerText(), /^Not checked\. The ArcProof compiler runs on a computer/);
+  assert.strictEqual(await page.getByRole("button", { name: "Save in Papers" }).count(), 0, "shared for reading only");
+  await page.getByRole("button", { name: "Save in Notes" }).click();
+  await page.getByText("Make the file larger.arcp in Notes").waitFor();
+  assert.strictEqual(await page.evaluate(() => window.__disk["larger.arcp"]), undefined, "asked first");
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await page.getByRole("button", { name: "Undo" }).waitFor();
+  assert.strictEqual(await page.evaluate(() => window.__disk["larger.arcp"]), PROGRAM + "\n");
+});
+
+test("the computer's Arcs: only the Arc's id goes there, and its name stands over the chat", { skip }, async (t) => {
+  const page = await open(t, { have: ["qwen3-1.7b"], computer: true });
+  await page.getByRole("button", { name: "Chat options" }).click();
+  await page.getByLabel(/Your computer's model/).click();
+  await page.getByRole("button", { name: "Chat options" }).click();
+  await page.locator("#la-arc-code").click();
+  await page.getByRole("heading", { name: "Arc Code" }).waitFor();
+  await send(page, "hello");
+  const sent = (await calls(page)).filter((c) => c[0] === "api" && c[1] === "POST")[0][3];
+  assert.strictEqual(sent.arc, "arc-code");
+  assert.strictEqual(sent.tools, false);
+  assert.deepStrictEqual(sent.messages, [{ role: "user", content: "hello" }]);
 });
