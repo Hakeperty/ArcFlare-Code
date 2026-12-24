@@ -122,3 +122,13 @@ test("with the ArcProof adapter a model gets a few lines and no guide, decided i
   fs.rmSync(dir, { recursive: true, force: true });
   assert.strictEqual(arcproof.forChat({ adapter: true }), "");
 });
+
+test("another program's agent gets the harness rule and the guide, with the compiler's and the skill's paths", () => {
+  install();
+  const text = arcproof.forHarness();
+  assert.match(text, /## ArcProof first[\s\S]*GUIDE/);
+  assert.ok(text.includes(`${compiler} check <file>`) && text.includes(path.join(dir, "skills", "arcproof", "SKILL.md")));
+  assert.doesNotMatch(text, /skill_load|\{compiler\}|\{skill\}/);
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.strictEqual(arcproof.forHarness(), "");
+});

@@ -692,7 +692,9 @@ async function interactive(argv) {
     await repl(port, servedId, { system: require("../lib/arcproof").forChat({ nCtx: ctx }) || null });
     return;
   }
-  const child = await chosen.launch({ bin: det.bin, model: target, port, args: argv.slice(1), approve });
+  const told = harness.arcproof(chosen, require("../lib/arcproof").forHarness(), { bin: det.bin });
+  if (told.note) console.log(`  ${c.dim(told.note)}`);
+  const child = await chosen.launch({ bin: det.bin, model: target, port, args: argv.slice(1), approve, env: told.env });
   if (child) {
     child.on("exit", (code) => process.exit(code || 0));
     await new Promise(() => {});
@@ -2447,7 +2449,9 @@ async function main() {
         return;
       }
       if (h.builtin) { await repl(port, id, { system: require("../lib/arcproof").forChat({ nCtx: ctx }) || null }); return; }
-      const child = await h.launch({ bin: det.bin, model: { id }, port, args: extra, approve });
+      const told = harness.arcproof(h, require("../lib/arcproof").forHarness(), { bin: det.bin });
+      if (told.note) console.log(`  ${c.dim(told.note)}`);
+      const child = await h.launch({ bin: det.bin, model: { id }, port, args: extra, approve, env: told.env });
       if (child) child.on("exit", (code) => process.exit(code || 0));
       return;
     }
