@@ -265,6 +265,12 @@ sharing** gives a folder back to Android. A question can take several steps: the
   the app never suggests it; the person picks it.
 - **Which model a chat uses:** with more than one downloaded, Chat options has "Model for this chat". Another model
   starts a new chat, so nothing allowed for one model counts for the next.
+- **The computer's model** can be picked there too, for one chat at a time, when the phone is signed in to its computer
+  with an owner account. The loop, the tools, the approval cards and undo stay on the phone; what is typed and the text
+  of files that are read go to the computer over the paired connection, and the screen says so. `lib/hub/phonechat.js`
+  answers (`/api/phone-chat`): it keeps an answer in memory only until the phone has it, and ends one that nobody reads
+  for a minute. It uses the model that is loaded, else the standard tier's. When the computer goes away the answer fails
+  with the reason; the chat never moves to another model by itself. **Tested with a stand-in model server only.**
 
 ### The phone's assistant (ArcFlare Agent only)
 

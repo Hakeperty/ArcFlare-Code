@@ -72,7 +72,7 @@ const FILES = () => {
   };
 };
 
-async function open(t, { scheme = "light", files = false, folders = [], mcp = null, ram = 7600, have = [] } = {}) {
+async function open(t, { scheme = "light", files = false, folders = [], mcp = null, ram = 7600, have = [], computer = false, wait = "Before you download" } = {}) {
   const browser = await pw.chromium.launch();
   t.after(() => browser.close());
   const page = await (await browser.newContext({ ...pw.devices["Pixel 7"], colorScheme: scheme })).newPage();
@@ -95,9 +95,25 @@ async function open(t, { scheme = "light", files = false, folders = [], mcp = nu
       };
     }, mcp);
   }
+  // The hub's /api/phone-chat: each answer in window.__computer streams in two reads.
+  if (computer) await page.evaluate(() => {
+    const jobs = {}; let n = 0;
+    window.__computer = [];
+    window.__api = async (method, p, body) => {
+      window.__calls.push(["api", method, p, body]);
+      if (window.__computerOff) throw Object.assign(new Error("Cannot reach the hub. Check the connection."), { status: 0 });
+      if (p === "/api/phone-chat" && method === "GET") return { model: "qwen3:14b", running: true };
+      if (p === "/api/phone-chat") { const id = "a" + ++n; jobs[id] = window.__computer.shift() ?? "Rome."; return { id }; }
+      const m = /^\/api\/phone-chat\/(\w+)(\/stop)?(?:\?after=(\d+))?/.exec(p);
+      if (m[2]) return { ok: true };
+      const all = jobs[m[1]], at = +m[3], half = Math.ceil(all.length / 2);
+      if (all === "HANG") { await new Promise((r) => setTimeout(r, 200)); return { text: "", thinking: true, loading: null, done: false, error: null }; }
+      return { text: at < half ? all.slice(at, half) : all.slice(at), thinking: false, loading: null, done: at >= half, error: null };
+    };
+  });
   await page.addScriptTag({ path: path.join(UI, "localai.js") });
-  await page.evaluate(() => { window.__view = window.ArcFlareLocalAI.mount(document.getElementById("root"), window.__native, window.__files || null, window.__mcp || null); });
-  await (have.length ? page.getByPlaceholder("Message") : page.getByText("Before you download")).waitFor();
+  await page.evaluate(() => { window.__view = window.ArcFlareLocalAI.mount(document.getElementById("root"), window.__native, window.__files || null, window.__mcp || null, null, window.__api ? window.ArcFlareLocalAI.computerModel(window.__api) : null); });
+  await (have.length ? page.getByPlaceholder("Message") : page.getByText(wait)).waitFor();
   return page;
 }
 const calls = (page) => page.evaluate(() => window.__calls);
@@ -428,6 +444,68 @@ test("Local AI: the person picks the model for a chat; another one starts a new 
   await page.getByRole("button", { name: "Chat options" }).click();
   await page.getByLabel(/Qwen3 0\.6B/).click();
   await page.getByText("Choose it in Chat options.").waitFor();
+});
+
+const viaComputer = async (page) => { await page.getByRole("button", { name: "Chat options" }).click(); await page.getByLabel(/Your computer's model/).click(); await page.getByText("qwen3:14b, on your computer").waitFor(); };
+const NOTES = [{ id: "tree-1", name: "Notes", write: true }];
+
+test("Local AI: with the computer's model the tools still run on the phone, and the phone's model gets nothing", { skip }, async (t) => {
+  const page = await open(t, { files: true, folders: NOTES, have: ["qwen3-1.7b"], computer: true });
+  assert.ok(!(await calls(page)).some((c) => c[0] === "api" && c[1] === "POST"), "nothing is sent before it is picked");
+  await viaComputer(page);
+  await page.getByText(/goes to your computer\. ArcFlare there does not save it/).first().waitFor();
+  await page.evaluate((x) => window.__computer.push(x, "Done."), toolCall("write_file", { folder: "Notes", path: "a.txt", content: "hi" }));
+  await page.getByPlaceholder("Message").fill("save hi in a.txt");
+  await page.getByRole("button", { name: "Send" }).click();
+  await APPROVE(page).waitFor();
+  assert.strictEqual(await page.evaluate(() => window.__disk["a.txt"]), undefined, "asked first");
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await page.locator(".local-msg.assistant", { hasText: "Done." }).waitFor();
+  assert.strictEqual(await page.evaluate(() => window.__disk["a.txt"]), "hi");
+  const c = await calls(page);
+  assert.ok(!c.some((x) => x[0] === "chat" || x[0] === "load"));
+  const sent = c.filter((x) => x[0] === "api" && x[1] === "POST" && x[2] === "/api/phone-chat")[0][3];
+  assert.deepStrictEqual(Object.keys(sent).sort(), ["maxTokens", "messages"]);
+  assert.ok(sent.messages.every((m) => Object.keys(m).join() === "role,content"));
+  // The next chat is on the phone again.
+  await page.getByRole("button", { name: "New chat" }).click();
+  await page.getByText("Qwen3 1.7B, on this device").waitFor();
+});
+
+test("Local AI: a computer that goes away ends the answer with the reason; the chat does not move to another model", { skip }, async (t) => {
+  const page = await open(t, { files: true, folders: NOTES, have: ["qwen3-1.7b"], computer: true });
+  await viaComputer(page);
+  await page.evaluate(() => { window.__computerOff = true; });
+  await page.getByPlaceholder("Message").fill("q");
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByText("Cannot reach the hub. Check the connection.").waitFor();
+  assert.strictEqual(await page.getByPlaceholder("Message").inputValue(), "q");
+  await page.getByText("on your computer").first().waitFor();
+  assert.ok(!(await calls(page)).some((x) => x[0] === "chat"));
+});
+
+test("Local AI: Stop ends the computer's answer there too", { skip }, async (t) => {
+  const page = await open(t, { files: true, folders: NOTES, have: ["qwen3-1.7b"], computer: true });
+  await viaComputer(page);
+  await page.evaluate(() => window.__computer.push("HANG"));
+  await page.getByPlaceholder("Message").fill("q");
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByText("Thinking...").waitFor();
+  await page.getByRole("button", { name: "Stop" }).click();
+  await page.getByRole("button", { name: "Send" }).waitFor();
+  assert.ok((await calls(page)).some((c) => c[0] === "api" && c[2] === "/api/phone-chat/a1/stop"));
+  assert.strictEqual(await page.getByText("Thinking...").count(), 0);
+});
+
+test("Local AI: a phone too small for a model can use the computer's; the chat app without files is not offered it", { skip }, async (t) => {
+  const page = await open(t, { files: true, folders: NOTES, ram: 2000, computer: true, wait: "too little memory" });
+  await page.getByRole("button", { name: "Chat with your computer's model" }).click();
+  await page.getByText("qwen3:14b, on your computer").waitFor();
+  const chat = await open(t, { have: ["qwen3-1.7b"], computer: true });
+  await chat.getByRole("button", { name: "Chat options" }).click();
+  await chat.getByText("Models and storage").waitFor();
+  assert.strictEqual(await chat.getByLabel(/Your computer's model/).count(), 0);
+  assert.ok(!(await calls(chat)).some((c) => c[0] === "api"));
 });
 
 test("Local AI: Qwen3 4B is offered with 12 GB only, and never suggested", { skip }, async (t) => {

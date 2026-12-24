@@ -193,3 +193,10 @@ ArcFlare Agent's on-phone model can now also search, edit, move, copy and delete
 - The version's name from the manifest is shown only when it is short and plain (`OnlineUpdate.name`).
 - **One new entry in `hygiene.test.js`:** the bundled UI page now also loads `appupdate.js` (ours, in the APK), so that the update can be found when signed in. Nothing else on that list changed, and no permission was added.
 - **Run for real** on an Android 36 emulator with two debug builds under one debug key and a local copy of the manifest (address changed in that test copy only): notice, permission screen, install over the old version, Cancel, wrong checksum, broken manifest, HTTP 500, same, older, offline.
+
+## Round 5c: the computer's model for the agent on the phone (2026-12-24)
+
+- **New hub endpoint `/api/phone-chat`:** signed-in owner accounts only, CSRF token as everywhere, one answer at a time per account, and one account cannot read or stop another's (404). It takes messages and gives text: no tool, file or command runs on the computer through it, and nothing is written to disk. Limits: 64 KB a request, 400 messages, 4,096 tokens, 60,000 characters; an answer nobody reads for a minute is stopped. Tests: `hub-phone-chat.test.js`.
+- **What leaves the phone:** only in a chat for which the person picked the computer's model, over the paired connection: what they type and the text of files they let it read. The next chat is on the phone again. An unreachable computer ends the answer; it never falls back to another model. Tests: `localai-ui.test.js`.
+- The computer's model is as little trusted as the phone's: the same strict parser, the same cards, the same path rules.
+- Not verified: a real phone through the tunnel, and a real model behind this endpoint.
