@@ -95,7 +95,7 @@ Next, in this order, each as its own commit:
       moving, copying, a bin and undo (see "Files for Arc Pocket" in `android/README.md`, with the measurements).
       Still to do: try it on a phone (item 20 of "Unverified on a real device" there).
    2. The person picks the model for each chat, one on the phone or the paired computer's: done
-      (`lib/hub/phonechat.js`). Still to do: try it with a real model through the tunnel, and measure bigger models.
+      (`lib/hub/phonechat.js`). Still to do: try it from a phone through the tunnel, and measure bigger models.
       Then: let the agent have an `.arcp` file checked by the computer's ArcProof compiler (`arcflare arcproof`), by an
       owner, shown and approved like every step. There is no compiler for the phone, and the app must never say that
       something was proven unless the compiler said so.

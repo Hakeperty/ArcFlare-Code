@@ -270,7 +270,8 @@ sharing** gives a folder back to Android. A question can take several steps: the
   of files that are read go to the computer over the paired connection, and the screen says so. `lib/hub/phonechat.js`
   answers (`/api/phone-chat`): it keeps an answer in memory only until the phone has it, and ends one that nobody reads
   for a minute. It uses the model that is loaded, else the standard tier's. When the computer goes away the answer fails
-  with the reason; the chat never moves to another model by itself. **Tested with a stand-in model server only.**
+  with the reason; the chat never moves to another model by itself. Run with Qwen3 4B on a PC behind it, not yet from a phone
+  through the tunnel.
 
 ### The phone's assistant (ArcFlare Agent only)
 
@@ -529,10 +530,11 @@ Nothing below was executed on Android. Check each on a real phone (Android 8+ wi
 19. **Local AI on a phone:** that the arm64 engine loads its CPU variants from `nativeLibraryDir` on a real phone, the
     download from Hugging Face completes and verifies, answers stream, Stop works, and how hot and fast it is on each
     chip family. No speed or heat has been measured on any phone.
-20. **Files for Arc Pocket (ArcFlare Agent):** that Android's folder picker opens and the grant survives a restart; that
-    every tool and its undo works on the phone's own storage, an SD card and a cloud provider's folder (some cloud
+20. **Files for Arc Pocket (ArcFlare Agent):** run on an Android 36 emulator on 2026-12-24 (debug build): the folder
+    picker, the grant after a restart, every file tool and its undo, reading only, Stop sharing, and paths and links out
+    of the folder. Still open: the same on a real phone, an SD card and a cloud provider's folder (some cloud
     folders cannot rename or move: the app then says so); that a new file keeps the name it was given; and how fast and
-    how well the models work with the tools on a phone. No phone has run it.
+    how well the models work with the tools on a phone.
 21. **The assistant (ArcFlare Agent):** that Settings offers the app as Digital assistant app on the Galaxy S24 Ultra
     and on a Pixel; that the gesture opens the Local AI chat (through `startAssistantActivity` or the fallback); that
     the session leaves no window over the app; which apps reach `ArcRecognitionService` while ArcFlare Agent is the
