@@ -96,9 +96,8 @@ Next, in this order, each as its own commit:
       Still to do: try it on a phone (item 20 of "Unverified on a real device" there).
    2. The person picks the model for each chat, one on the phone or the paired computer's: done
       (`lib/hub/phonechat.js`). Still to do: try it from a phone through the tunnel, and measure bigger models.
-      Then: let the agent have an `.arcp` file checked by the computer's ArcProof compiler (`arcflare arcproof`), by an
-      owner, shown and approved like every step. There is no compiler for the phone, and the app must never say that
-      something was proven unless the compiler said so.
+      An ArcProof program can be checked by the paired computer: done (`lib/hub/arcpcheck.js`), only the text goes there.
+      A compiler on the phone itself is point 6.
    3. Next: phone actions the person finishes: open apps and links, alarms and timers, calendar events, drafted texts and
       emails, sharing. Each opens Android's own screen.
    4. Reading notifications (NotificationListenerService, switched on in Android settings). It can see message
@@ -124,6 +123,24 @@ Next, in this order, each as its own commit:
    LICENSE file of their own. `ggml-org` says apache-2.0 and has one 4-bit file per size. `bartowski` and
    `MaziyarPanahi` state no licence, so they are out. Read the card again and take the size and SHA-256 from the file
    page on the day a file is added; nothing has been measured on a phone.
+
+6. **ArcProof checked on the phone itself** (a proposal, nothing is built). Today the compiler is one x86-64 Linux program
+   of 1 MB, so a phone must ask a computer. Checking needs no machine code for the checked program: of the compiler's
+   52,000 lines, the 10,000 of `compiler/writer` are only for that. But the compiler itself has to run on ARM64. Three ways:
+
+   | Way | What is new | Size in the app | Work, a guess | Good | Bad |
+   |---|---|---|---|---|---|
+   | A. The same program in a small x86-64 emulator, in C | only the instructions and the few system calls that our compiler uses, some 2,000 lines | 1 MB and under 0.1 MB | days | exactly the program that passed all of ArcProof's own tests; it gets the files we give it and nothing else; a new version is only a new file | slower, perhaps 30 to 100 times: a check that takes 3 ms on a PC may take a second on a phone, a hard one much longer. A mistake in the emulator could turn a "no" into a "yes" |
+   | B. ArcProof writes ARM64 machine code, and builds its own compiler with it | a second `compiler/writer` (the x86-64 one has 10,000 lines) and its tests | 1 to 1.5 MB | weeks | full speed; also programs for ARM computers, and later for the phone itself | the most work; everything the language gets from then on has to be done for two processors |
+   | C. The old reference in Rust, built with the NDK | nothing | 2 to 3 MB | a day or two | quick | it is another program than the one people have, it falls behind the language, and ArcProof was to have no Rust left |
+
+   Advice: B when ARM computers are wanted for the language anyway, because it pays twice. Else A, with one rule: it is let
+   into the app only when it gives the same answer as the compiler on a PC for every program of ArcProof's own tests, the
+   refused ones above all. Not C. In all three the compiler asks for 1 GB of address space, of which it touches only what
+   it needs: to be measured on a phone with 8 GB beside a loaded model. Android runs a program only from the app's own
+   library folder (`nativeLibraryDir`), so an update of the compiler comes with an update of the app.
+7. **Qwen3.5 on the phone.** The computer's Arc runs on Qwen3.5 4B; the phone's stays with Qwen3 4B, because the engine
+   goes back in the model's memory when the chat was shortened, and Qwen3.5 cannot do that for a part of its memory.
 
 ## 9. The phone's assistant: replacing Google Assistant
 

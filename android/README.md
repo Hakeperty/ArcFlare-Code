@@ -208,12 +208,61 @@ behavioural test, because a real out-of-memory failure cannot be made here.
 - **Models:** `ModelCatalog.java`: Qwen3 0.6B and 1.7B (Q8_0) and, for phones with 12 GB of RAM, 4B (Q4_K_M, 2.5 GB), all
   Apache-2.0, from Qwen's own Hugging Face repos at pinned commits, size and SHA-256 checked; redirects followed only to `huggingface.co` and `*.hf.co`. Kept in `filesDir/models`.
   The page names a model by id only.
-- **Arc Pocket:** the instructions and sampling are `lib/arcs/arc-pocket.Modelfile`'s (`test/localai.test.js` keeps them equal).
+- **The Arcs:** Chat options has "Arc for this chat", with what each is for, the model it runs on, its size and licence:
+
+  | Arc | Runs on | Phone |
+  |---|---|---|
+  | Arc Pocket | Qwen3 0.6B, 1.7B or 4B | from 3 GB of RAM |
+  | Arc Think (thinks first; that text is not shown or kept) | Qwen3 1.7B or 4B | from about 8 GB |
+  | Arc | Qwen3 4B | from about 12 GB |
+  | Arc Code | Qwen3 4B | from about 12 GB |
+
+  A model is downloaded once and serves all of them. Arc Desk, Studio, Scout and Sentinel are not offered: they need
+  tools or models that the phone does not have. The instructions are those of `lib/arcs/arc-pocket.Modelfile` and
+  `lib/arcs/phone/*.Modelfile`: phone texts of their own, because the computer's say things that are not true there ("run
+  the tests"). `lib/hub/ui/phonearcs.js` holds a copy; `test/phonearcs.test.js` keeps it equal, `node test/_phonearcs-texts.js`
+  writes it again, and `test/localai.test.js` compares the sampling. An Arc whose model is missing goes to its download
+  first. Another Arc starts a new chat.
+- **The computer's Arcs:** with "Your computer's model" the list is the computer's own. The phone sends the Arc's id, the hub
+  adds the instructions (`lib/hub/phonechat.js`) and never sends them back. The model that is loaded there answers; with none
+  loaded, the Arc's own base if it is installed.
 - **Per phone:** `profile()` in `localai.js` maps the chip (SOC_MODEL, HARDWARE, BOARD) to threads, context and the
   suggested model: Snapdragon 8 Gen 1 and later, Exynos 2200/2400/2500, Tensor G1-G5, Dimensity, Kirin 9000. Unknown
   chips get settings from RAM and core speeds.
 - **Checked here:** the engine was built for arm64 with the NDK, and the same `arcflare_llm.cpp` and `LlamaEngine.java`
   were run on a Linux x86 machine with the real Qwen3 0.6B (load, a two-turn chat, stop, a too-long conversation, free).
+
+### Programs in ArcProof
+
+Asked for a program, an Arc on the phone writes it in ArcProof unless the person names another language. Whether a program
+is asked for is decided by words (`programs()` in `phonearcs.js`), and only then a short guide goes along
+(`lib/arcproof/phone.md`, about 1,100 tokens; its examples are checked by the real compiler in the test). The full guide of
+2,500 tokens leaves too little of a 4,096-token window.
+
+- **Checked or not:** under each program stands "Not checked" until the compiler said otherwise. There is no compiler for
+  phones. Signed in as an owner to a computer with ArcProof (`arcflare arcproof`), "Check on your computer" sends the text of
+  that program, and `lib/hub/arcpcheck.js` runs `arcproof check` on it and never the program (limits: `SECURITY-LOG.md`,
+  round 6). "Proven" is said only then, with what it means: the `ensures` lines hold, or, without any, only that no
+  calculation or index goes wrong.
+- **Repair:** for a refused program the model gets the compiler's words, at most three times, and each version is checked.
+- **Save** (ArcFlare Agent): "Save in ..." makes an `.arcp` file in a shared folder, after the usual card and with undo.
+- **How often it works.** Measured on a Linux PC, not on a phone, on 2026-12-24: 20 small tasks once each, a 4,096-token window,
+  at most 800 tokens an answer, ArcProof 0.4.0. "Right" means proven and, when run with test inputs, the right output.
+
+  | Model | Proven at once | Proven after repairs | Right at once | Right after repairs |
+  |---|---|---|---|---|
+  | Qwen3 1.7B, full guide (8,192 tokens) | 5 | 7 | 0 | 1 |
+  | Qwen3 1.7B, short guide | 8 | 9 | 3 | 3 |
+  | Qwen3 4B, short guide | 9 | 12 | 8 | 11 |
+
+  So Arc Code runs on 4B only, and the smaller models say under the chat that their programs rarely work. 1.7B often puts
+  example values into `main` instead of taking inputs; the compiler proves such a program, but it does not do what was
+  asked. A second run on 2026-12-25 (ArcProof 0.5.0), with one more line in the guide against that, was no better: 1.7B 1 of 20
+  right at once, 4B 7 of 16 right after repairs (stopped after 16), so the line was taken out again. The guide has since
+  got one line about structs in arrays; it was in that second run. Small samples: read them as "rarely" and "about half".
+- **Arc Think:** nine questions that Qwen3 1.7B answered wrong twice each without thinking (weekdays in a date range, the bat and the
+  ball, ...) were all right with thinking, once each, on a PC: 535 tokens an answer on average, at most 1,118. An answer may
+  take 2,048. 4B with thinking was not measured.
 
 ### Files for Arc Pocket (ArcFlare Agent only)
 
@@ -534,7 +583,8 @@ Nothing below was executed on Android. Check each on a real phone (Android 8+ wi
     picker, the grant after a restart, every file tool and its undo, reading only, Stop sharing, and paths and links out
     of the folder. Still open: the same on a real phone, an SD card and a cloud provider's folder (some cloud
     folders cannot rename or move: the app then says so); that a new file keeps the name it was given; and how fast and
-    how well the models work with the tools on a phone.
+    how well the models work with the tools on a phone. Also open: Arc Think and Arc Code at the speed of
+    a phone, and "Check on your computer" through the tunnel.
 21. **The assistant (ArcFlare Agent):** that Settings offers the app as Digital assistant app on the Galaxy S24 Ultra
     and on a Pixel; that the gesture opens the Local AI chat (through `startAssistantActivity` or the fallback); that
     the session leaves no window over the app; which apps reach `ArcRecognitionService` while ArcFlare Agent is the
