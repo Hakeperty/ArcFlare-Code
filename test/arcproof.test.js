@@ -132,3 +132,18 @@ test("another program's agent gets the harness rule and the guide, with the comp
   fs.rmSync(dir, { recursive: true, force: true });
   assert.strictEqual(arcproof.forHarness(), "");
 });
+
+test("Team mode's advisor hears in one line that new programs are written in ArcProof", async () => {
+  install();
+  const T = require("../lib/agent/team");
+  const m = (id) => ({ id, sizeBytes: 1e9 });
+  let system = "";
+  const team = new T.Team({ helper: { use: async () => 1, release() {} }, swarm: m("s"), advisor: m("a"), cwd: HOME,
+    chat: async (port, body) => { system = body.messages[0].content; return { content: "1. plan" }; } });
+  await team.beforeTurn("write a tool that counts words", []);
+  assert.match(system, /^You are the advisor[\s\S]*New programs are written in ArcProof/);
+  assert.ok(arcproof.forAdvisor().length < 300, "one line");
+  fs.rmSync(dir, { recursive: true, force: true });
+  await team.beforeTurn("write a tool that counts words", []);
+  assert.doesNotMatch(system, /ArcProof/);
+});
