@@ -167,3 +167,35 @@ test("ArcFlare's MCP server offers a prompt \"arcproof\" that the person picks, 
   // The single-purpose servers (desktop, web, browser) have no prompts.
   assert.deepStrictEqual((await call(createServer({ preset: "web" }), "prompts/list")).result.prompts, []);
 });
+
+test("without the compiler, the first request for a new program brings one line on how to get it, once", () => {
+  fs.rmSync(dir, { recursive: true, force: true });
+  const mark = path.join(HOME, "arcproof-offered");
+  fs.rmSync(mark, { force: true });
+  const linux = { platform: "linux", arch: "x64" };
+  // Not on a computer that no compiler is made for, and not for what is no request for a new program.
+  assert.strictEqual(arcproof.offer("Write a program that counts words", { platform: "darwin", arch: "arm64" }), "");
+  assert.strictEqual(arcproof.offer("Write a program that counts words", { platform: "linux", arch: "arm64" }), "");
+  for (const no of ["What is the capital of France?", "Write a Python script that renames files", "Write a bash one-liner to find big files",
+    "Fix the bug in my code", "Add a function to this project", "Make it in JavaScript: a tool that counts words", "```js\nlet a\n```\nwrite a function like this"]) {
+    assert.strictEqual(arcproof.offer(no, linux), "", no);
+  }
+  // Not in a folder that is a project in another language.
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), "af-proj-"));
+  fs.writeFileSync(path.join(proj, "main.py"), "");
+  assert.strictEqual(arcproof.offer("Write a tool that counts words", { ...linux, cwd: proj }), "");
+  fs.rmSync(proj, { recursive: true, force: true });
+  assert.ok(!fs.existsSync(mark), "nothing so far counted as the one time");
+  assert.strictEqual(arcproof.offer("Write a tool that counts words", linux), arcproof.OFFER);
+  assert.match(arcproof.OFFER, /arcflare arcproof \(less than 2 MB\)$/);
+  assert.strictEqual(arcproof.offer("Write a game", linux), "", "once per computer");
+  // Nothing was downloaded, and with the compiler here, or the skill off, it is never said.
+  assert.ok(!fs.existsSync(dir));
+  fs.rmSync(mark, { force: true });
+  install();
+  assert.strictEqual(arcproof.offer("Write a tool that counts words", linux), "");
+  fs.rmSync(dir, { recursive: true, force: true });
+  skills.setEnabled("arcproof", false, HOME);
+  assert.strictEqual(arcproof.offer("Write a tool that counts words", linux), "");
+  skills.setEnabled("arcproof", true, HOME);
+});

@@ -551,6 +551,9 @@ async function repl(port, modelId, opts = {}) {
     const live = remote && remote.active ? remote : null;
     if (live) live.emit({ type: "user", text: line, from: got.from });
     history.push({ role: "user", content: line });
+    // Once per computer: how to get ArcProof, the first time someone asks for a new program and it is not here.
+    const tip = got.from === "remote" ? "" : require("../lib/arcproof").offer(line);
+    if (tip) console.log(c.dim(`  tip: ${tip}`));
     process.stdout.write("\n");
     let out = "";
     reply = new AbortController();
