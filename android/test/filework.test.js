@@ -105,6 +105,26 @@ test("list: folders first, then names in order; a path outside the folder is ref
   assert.equal(file.refused, "that is a file, not a folder");
 });
 
+test("no operation reaches outside the shared folder, by any spelling of the way out, and nothing there changes", opts, () => {
+  const ways = ["..", "../secret.txt", "../Second/s.txt", "zoo/../../secret.txt", "./../secret.txt", "/../secret.txt", "//..//secret.txt", "zoo/..", "..\\secret.txt", "zoo\\..\\..\\secret.txt", ".. /secret.txt", "../secret.txt\u0000.txt"];
+  const p = place({ "Notes/a.txt": "a", "Notes/zoo/x.txt": "", "Second/s.txt": "s", "secret.txt": "no" });
+  const before = fs.readdirSync(p.base).filter((n) => n !== "log").sort();
+  const cmds = ways.flatMap((w) => [
+    ["list", "Notes", w], ["read", "Notes", w, 0], ["stat", "Notes", w], ["find", "Notes", w, null, "no"], ["write", "Notes", w, "x", ""], ["write", "Notes", w, "x", sha("no")], ["mkdir", "Notes", w], ["remove", "Notes", w],
+    ["move", "Notes", w, "Notes", "b.txt"], ["move", "Notes", "a.txt", "Notes", w], ["move", "Notes", "a.txt", "Second", w], ["copy", "Notes", w, "Notes", "b.txt"], ["copy", "Notes", "a.txt", "Notes", w],
+  ]);
+  p.run(...cmds).forEach((r, i) => assert.match(r.refused || "", /path is not allowed/, JSON.stringify(cmds[i])));
+  // An absolute path is a path inside the folder, never one of the phone's.
+  const abs = path.join(p.base, "secret.txt");
+  const [r, w, made] = p.run(["read", "Notes", abs, 0], ["write", "Notes", abs, "x", ""], ["write", "Notes", "/new.txt", "x", ""]);
+  assert.match(r.refused, /^there is no /);
+  assert.match(w.refused, /^there is no /);
+  assert.equal(made.created, true);
+  assert.equal(p.text("Notes/new.txt"), "x");
+  assert.deepEqual(fs.readdirSync(p.base).filter((n) => n !== "log").sort(), before);
+  assert.deepEqual([p.text("secret.txt"), p.text("Second/s.txt"), p.text("Notes/a.txt")], ["no", "s", "a"]);
+});
+
 test("read: any part of a long file, past the 64 KB of one read, and never a binary file", opts, () => {
   const long = Array.from({ length: 30000 }, (_, i) => "line " + i + " \u00e9").join("\n");
   const p = place({ "Notes/long.txt": long, "Notes/pic.png": Buffer.from([137, 80, 78, 71, 0, 1, 2]) });
