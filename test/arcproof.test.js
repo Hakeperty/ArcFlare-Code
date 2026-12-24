@@ -101,3 +101,24 @@ test("a chat from the phone hears of it after the chat's own instructions", () =
   assert.strictEqual(system.call(plain, { system: "Be brief." }, 4096), "Be brief.");
   assert.match(system.call({ arc: code }, {}, 32768), /it is the language you write in[\s\S]*GUIDE/);
 });
+
+test("with the ArcProof adapter a model gets a few lines and no guide, decided in one place", () => {
+  install();
+  assert.deepStrictEqual(arcproof.plan({ arc: true, surface: "chat", adapter: true }), { rule: "adapter-chat", guide: false });
+  assert.deepStrictEqual(arcproof.plan({ arc: true, surface: "agent", adapter: true }), { rule: "adapter-agent", guide: false });
+  assert.deepStrictEqual(arcproof.plan({ arc: true, surface: "chat", nCtx: 32768 }), { rule: "arc-chat", guide: true });
+  assert.strictEqual(arcproof.plan({ surface: "chat", nCtx: 8192 }), null);
+  for (const surface of ["chat", "agent"]) {
+    const text = arcs.compose(code(), { surface, adapter: true });
+    assert.match(text, /## ArcProof first/);
+    assert.doesNotMatch(text, /GUIDE/);
+    assert.ok(text.includes(`${compiler} check <file>`));
+    assert.ok(text.length < arcs.compose(code(), { surface }).length);
+  }
+  // A small context does not take the rule away from an adapter, which needs no room for the guide.
+  assert.match(arcs.compose(code(), { surface: "chat", nCtx: 4096, adapter: true }), /ArcProof first/);
+  assert.match(arcproof.forChat({ adapter: true }), /not checked yet/);
+  // Without the compiler the adapter changes nothing: nothing is said.
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.strictEqual(arcproof.forChat({ adapter: true }), "");
+});
