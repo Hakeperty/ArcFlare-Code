@@ -1206,8 +1206,10 @@ What it does and does not protect:
   minutes is a no, and auto-approve cannot be switched on from the phone.
 - **Models.** Light, standard and hard tiers (`arcflare phone tier set`); the hard tier
   is only used when asked for.
-- **ArcFlare Agent on the phone** can use this computer's model for a chat, if an owner account picks it there. The
-  phone's files stay on the phone and every change is approved there; the text it reads comes here and is not saved.
+- **AI on the phone** can use this computer's model and its Arcs for a chat, if an owner account picks it there. In ArcFlare
+  Agent the phone's files stay on the phone and every change is approved there; the text it reads comes here and is not saved.
+- **ArcProof programs from the phone** can be checked here, by an owner, with ArcProof installed (`arcflare arcproof`): only
+  the text comes here, it is proven or refused, and it is never run.
 - **The browser page** (`http://<your-ip>:7878`) is plain HTTP: on a Wi-Fi you do not
   trust, someone watching the traffic can read your password. It only answers private
   addresses. Use it on your own network, or use the app path below.
