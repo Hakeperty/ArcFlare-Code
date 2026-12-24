@@ -147,3 +147,23 @@ test("Team mode's advisor hears in one line that new programs are written in Arc
   await team.beforeTurn("write a tool that counts words", []);
   assert.doesNotMatch(system, /ArcProof/);
 });
+
+test("ArcFlare's MCP server offers a prompt \"arcproof\" that the person picks, only while the compiler is here", async () => {
+  const { createServer } = require("../lib/mcp/tools");
+  const call = (s, method, params) => s.handle({ jsonrpc: "2.0", id: 1, method, params });
+  fs.rmSync(dir, { recursive: true, force: true });
+  const s = createServer({});
+  assert.ok((await call(s, "initialize", { protocolVersion: "2025-06-18" })).result.capabilities.prompts);
+  assert.deepStrictEqual((await call(s, "prompts/list")).result.prompts, []);
+  assert.ok((await call(s, "prompts/get", { name: "arcproof" })).error);
+  install();
+  const listed = (await call(s, "prompts/list")).result.prompts;
+  assert.deepStrictEqual(listed.map((p) => p.name), ["arcproof"]);
+  const got = (await call(s, "prompts/get", { name: "arcproof", arguments: { task: "count the words in a file" } })).result;
+  assert.match(got.messages[0].content.text, /## ArcProof first[\s\S]*GUIDE[\s\S]*The task: count the words in a file$/);
+  assert.strictEqual(got.messages[0].role, "user");
+  // The instructions every client reads at connect time stay as they were: nothing is pushed on another program.
+  assert.doesNotMatch((await call(s, "initialize", {})).result.instructions, /ArcProof/);
+  // The single-purpose servers (desktop, web, browser) have no prompts.
+  assert.deepStrictEqual((await call(createServer({ preset: "web" }), "prompts/list")).result.prompts, []);
+});
