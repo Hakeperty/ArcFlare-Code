@@ -138,3 +138,18 @@ test("a program that is on the port already is left alone", { skip }, async () =
   assert.strictEqual(calls().length, before);
   s.close();
 });
+
+test("stop leaves a program alone that got the process number of an engine", { skip: process.platform !== "linux" && "reads /proc" }, async () => {
+  const exe = path.join(home, "bin", "basalt"), wait = put("wait.js", "setTimeout(() => {}, 60000);");
+  const record = (pid) => put(".arcflare/server.json", JSON.stringify({ pid, port: 1, exe }));
+  for (const [args, ends] of [[[wait], false], [[wait, "--about", exe], false], [[put("bin/other", "setTimeout(() => {}, 60000);")], false], [null, true]]) {
+    if (!args) fs.copyFileSync(wait, exe); // the engine itself, as a script that node runs
+    const p = require("child_process").spawn(process.execPath, args || [exe], { stdio: "ignore" });
+    const over = new Promise((r) => p.on("exit", () => r(true)));
+    await new Promise((r) => setTimeout(r, 300));
+    record(p.pid);
+    assert.match((await run("stop")).out, ends ? /stopped/ : /nothing to stop/);
+    assert.strictEqual(await Promise.race([over, new Promise((r) => setTimeout(() => r(false), ends ? 5000 : 300))]), ends, String(args));
+    p.kill("SIGKILL");
+  }
+});
