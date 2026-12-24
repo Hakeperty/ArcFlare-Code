@@ -266,7 +266,7 @@ arcflare arcproof status    # what is here
 arcflare arcproof remove    # delete it again
 ```
 
-This downloads two files, together less than 1 MB, from the [releases of ArcProof](https://github.com/Hakeperty/ArcProof/releases) on GitHub: the
+This downloads two files, together less than 2 MB, from the [releases of ArcProof](https://github.com/Hakeperty/ArcProof/releases) on GitHub: the
 compiler, and its guide, library and licence. ArcProof is free to use, under [its own licence](https://github.com/Hakeperty/ArcProof/blob/main/LICENSE).
 There is a compiler for Linux on x86-64. On another system the command says so, and starts to work when a release has one.
 
