@@ -221,14 +221,15 @@ test("a request that calls for another language gets the rule without the guide 
     assert.ok(!arcproof.wantsOther(q), q);
     assert.match(arcs.compose(code(), { surface: "chat", message: q }), /GUIDE/, q);
   }
-  // Words that mean something else, and a request that names ArcProof itself.
-  for (const q of ["Write shell sort", "The maximum in every sliding window of size 3", "Convert a decimal number to binary", "Check an IP like 192.168.0.1",
-    "Translate this Python function to ArcProof", "Write it in ArcProof, not Python", "Factorial without recursion"]) assert.ok(!arcproof.wantsOther(q), q);
-  for (const q of ["Write quick sort in C++", "Now in C#, please", "Write a recursive factorial", "Write it in Python, not ArcProof"]) assert.ok(arcproof.wantsOther(q), q);
+  // The cases that the Rust version is tried with too (test/rust.test.js): other languages, words that mean something else.
+  const cases = require("./arcproof-requests.json");
+  for (const q of cases.other) assert.ok(arcproof.wantsOther(q), q);
+  for (const q of cases.arcproof) assert.ok(!arcproof.wantsOther(q), q);
   // "Make it faster" says nothing by itself: the request before it decides.
   const user = (content) => ({ role: "user", content }), said = { role: "assistant", content: "ok" };
   assert.strictEqual(arcproof.requestOf([user("Write a Python tool"), said, user("now make it faster")]), "Write a Python tool");
   assert.strictEqual(arcproof.requestOf([user("Write a Python tool"), said, user("Write a tool that counts words")]), "Write a tool that counts words");
+  assert.strictEqual(arcproof.requestOf([user("Skriv ett Pythonskript"), said, user("Skriv ett program som räknar ord")]), "Skriv ett program som räknar ord");
   assert.strictEqual(arcproof.requestOf([]), "");
   // A model with a small context heard nothing of ArcProof, so there is nothing to take back.
   assert.strictEqual(arcproof.forChat({ nCtx: 8192, message: "Write a Python script" }), "");

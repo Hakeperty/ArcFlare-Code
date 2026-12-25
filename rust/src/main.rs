@@ -14,6 +14,7 @@ mod modelfile;
 mod models;
 mod net;
 mod pull;
+mod request;
 mod serve;
 mod ui;
 

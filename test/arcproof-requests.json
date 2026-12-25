@@ -1,0 +1,11 @@
+{
+  "other": ["Write a Python script that renames files", "Make a web page with a button", "Average 21.5 and 19.25", "Make a desktop app with a window",
+    "Write a SQL query for customers", "Fix this:\n```rust\nfn f() {}\n```", "Write quick sort in C++", "Now in C#, please", "Write a recursive factorial",
+    "Write it in Python, not ArcProof", "Write it in Go", "A Node.js server", "Write quick sort in C.",
+    "Schreib ein Pythonskript, das Dateien umbenennt", "Schreibe eine Java-Methode, die einen Text umdreht", "Ein kleines Programm in C++, bitte",
+    "Skriv ett Python-program som räknar ord", "Skriv quicksort i C", "Kan du göra det i Java?", "Gör en funktion i C#", "Skriv det i Rust", "Écris-moi un script Python"],
+  "arcproof": ["Write a binary search.", "Write a tool that counts words", "What does this do?\n```arcproof\nfn f() {}\n```", "", "Write shell sort",
+    "The maximum in every sliding window of size 3", "Convert a decimal number to binary", "Check an IP like 192.168.0.1", "Make a dart scoring game",
+    "Translate this Python function to ArcProof", "Write it in ArcProof, not Python", "Factorial without recursion", "Should I go left or right?", "What is new in version 2.0?",
+    "Skriv ett program som räknar ord", "Schreib ein Programm, das Primzahlen ausgibt", "Was ist eine Schleife?"]
+}

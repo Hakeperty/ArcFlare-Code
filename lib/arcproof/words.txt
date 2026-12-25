@@ -1,0 +1,41 @@
+# The words that tell which requests ArcProof is for. Read by lib/arcproof-request.js and rust/src/request.rs.
+# One phrase in a line, in small letters, a hyphen written as a space. "a|b" is one or the other, "a*" also longer words
+# that start so ("Pythonskript"). A line that starts with "=" has to have the same capitals.
+
+[other] another language is named
+python*|javascript*|typescript*|java|javaprogram*|javaklass*|javakod*|javacode*|powershell*|kotlin*|html*|css|php*|sql*
+rust|golang|nodejs|ruby|bash|zsh|lua|perl|haskell|scala|elixir|matlab|vba|shell|c++|c#|csharp
+node . js
+react app|component|hook
+in|with|using|mit|med|en c|go|r|swift|dart|julia|react
+=i C|Go|R|Swift|Dart|Julia|React
+
+[other] what ArcProof cannot do yet
+webpage*|website*|webapp*|browser|gui|button|buttons|textbox|database|float|floats|recursion|recursive|recursively|decimals|window
+web page|pages|site|sites|app|apps
+desktop app
+text box
+floating point
+decimal number|numbers|place|places|point|points
+
+[except] the same words with another meaning
+shell sort
+sliding|time|moving window
+window size|of
+without recursion|recursive|recursively
+decimal number|numbers to binary|hex|octal
+
+[ask] asks for something new
+write|make|build|create|code|program|implement|develop|generate|need|want
+give me
+skriv|gör|bygg|skapa|schreib|schreibe|mach|mache|bau|baue|erstelle
+
+[thing] a program
+program|programs|script|tool|app|game|function|algorithm|cli|utility|calculator|converter|code
+command line
+skript|verktyg|spel|funktion|algoritm|kod|programm|werkzeug|spiel|algorithmus
+
+[existing] work on something that is here already
+my|this|our code|project|repo|repository|app|file|function|script
+the existing code|project|repo|repository|app|file|function|script
+fix|debug|refactor|review

@@ -430,6 +430,11 @@ test("both versions tell a model the same about ArcProof", { ...needsFake, timeo
     room = 32768;
     assert.match((await both("--arc", "arc-code", "proof-7b", "q"))[0].content, /it is the language you write new programs in[\s\S]*GUIDE[\s\S]*not for sharing/);
     assert.match((await both("proof-7b", "q"))[0].content, /^## ArcProof\n[\s\S]*GUIDE: every loop\nhas invariants\.$/);
+    // Which requests get the guide: every case in both versions.
+    const cases = require("./arcproof-requests.json");
+    for (const q of cases.other) assert.match((await both("proof-7b", q))[0].content, /not for this request[^]*sentence\.$/, q);
+    for (const q of cases.arcproof.filter(Boolean)) assert.match((await both("proof-7b", q))[0].content, /GUIDE: every loop/, q);
+    assert.match((await both("--arc", "arc-code", "proof-7b", "Write a Python script"))[0].content, /not for this request/);
     room = 8192;
     assert.strictEqual((await both("proof-7b", "q")).length, 1);
     room = 32768;
@@ -439,6 +444,33 @@ test("both versions tell a model the same about ArcProof", { ...needsFake, timeo
     srv.close();
     for (const f of ["arcproof", "skills-off.json", "arcs.dat", "config.json", "models/ap"]) fs.rmSync(path.join(af, f), { recursive: true, force: true });
   }
+});
+
+test("in a chat both versions decide about ArcProof by the request, and offer it once", { ...needsFake, timeout: 300000 }, async () => {
+  put(".arcflare/models/Chat-1B-Q8_0.gguf", gguf({ "general.architecture": S("x") }));
+  const exe = put(`bin/llama-server${path.extname(RUST)}`, fs.readFileSync(FAKE));
+  fs.chmodSync(exe, 0o755);
+  put(".arcflare/config.json", JSON.stringify({ port: await freePort(), llamaServer: exe }));
+  const ASKED = path.join(af, "asked"), mark = path.join(af, "arcproof-offered"), asked = [];
+  const reset = () => { if (fs.existsSync(ASKED)) asked.push(fs.readFileSync(ASKED, "utf8")); for (const f of [ASKED, mark]) fs.rmSync(f, { force: true }); };
+  const lines = ["Write a Python script", "now make it faster", "Write a tool that counts words", "/clear", "Write a small game", "/bye"];
+  try {
+    fs.rmSync(path.join(af, "arcproof"), { recursive: true, force: true });
+    const { out } = await chatBoth(["run", "chat-1b"], lines, reset);
+    assert.strictEqual(out.split("tip: ArcFlare can write this in ArcProof").length - 1, process.platform === "linux" && process.arch === "x64" ? 1 : 0);
+    reset();
+    asked.length = 0;
+    put(".arcflare/arcproof/bin/arcproof" + (process.platform === "win32" ? ".exe" : ""), "x");
+    put(".arcflare/arcproof/guide.md", "GUIDE");
+    assert.doesNotMatch((await chatBoth(["run", "chat-1b"], lines, reset)).out, /tip:/);
+    reset();
+    assert.strictEqual(asked.length, 2);
+    assert.strictEqual(asked[1], asked[0]);
+    const sent = asked[1].trim().split("\n").map((l) => JSON.parse(l).messages);
+    const chats = sent.filter((m) => m.at(-1).role === "user" && /^(Write|now)/.test(m.at(-1).content));
+    assert.deepStrictEqual(chats.map((m) => [m.length, /GUIDE/.test(m[0].content)]), [[2, false], [4, false], [6, true], [2, true]]);
+    await run(RUST, ["stop"]);
+  } finally { fs.rmSync(path.join(af, "arcproof"), { recursive: true, force: true }); fs.rmSync(mark, { force: true }); }
 });
 
 test("an Arc runs on the same model with the same instructions and settings", { ...needsFake, timeout: 300000 }, async () => {

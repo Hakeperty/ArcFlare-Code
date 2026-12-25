@@ -27,7 +27,7 @@ pub fn run(cfg: &Value, args: &[String]) -> bool {
     };
     let Some(model) = model else { return false };
     let arc = arc.map(|(arc, _)| arc);
-    let system = |ctx: Option<u64>| match &arc { Some(a) => a.instructions(ctx), None => Some(arcproof::for_chat(ctx)).filter(|t| !t.is_empty()) }
+    let system = |ctx: Option<u64>, message: &str| match &arc { Some(a) => a.instructions(ctx, message), None => Some(arcproof::for_chat(ctx, message)).filter(|t| !t.is_empty()) }
         .map(|text| json!({ "role": "system", "content": text }));
     let sampling = arc.as_ref().map(|a| a.sampling(model)).unwrap_or_default();
     // Node says which engine a Strata or Basalt file needs.
@@ -53,7 +53,7 @@ pub fn run(cfg: &Value, args: &[String]) -> bool {
         });
         (id, Some(ctx))
     });
-    let messages: Vec<Value> = system(ctx).into_iter().chain([json!({ "role": "user", "content": question })]).collect();
+    let messages: Vec<Value> = system(ctx, &question).into_iter().chain([json!({ "role": "user", "content": question })]).collect();
     let body = request(&id, &messages, &sampling);
     let mut answer = String::new();
     match stream(port, &body, &mut answer, || note("thinking")) {

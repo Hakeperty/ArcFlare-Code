@@ -2,7 +2,8 @@
 
 use crate::http::{Answer, ANSWER};
 use crate::models::{self, Model};
-use crate::{ask, engine, fail, load, serve, ui};
+use crate::request::request_of;
+use crate::{arcproof, ask, engine, fail, load, serve, ui};
 use rustyline::{error::ReadlineError, DefaultEditor};
 use serde_json::{json, Map, Value};
 use std::fs;
@@ -13,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const HELP: &str = "  /clear start over · /save [file.md] keep this chat · Ctrl-C stop a reply\n  /rc remote control · /update · /report · /bye";
 
 /// `arc` is the name of the Arc that the model runs as; its instructions (`system`) stay first and are never shown.
-pub fn chat(cfg: &Value, exe: &Path, model: &Model, arc: Option<String>, system: &dyn Fn(Option<u64>) -> Option<Value>, sampling: Map<String, Value>) {
+pub fn chat(cfg: &Value, exe: &Path, model: &Model, arc: Option<String>, system: &dyn Fn(Option<u64>, &str) -> Option<Value>, sampling: Map<String, Value>) {
     let port = engine::port(cfg);
     let (id, ctx) = prepare(cfg, exe, model);
     let on = arc.as_ref().map_or(String::new(), |name| format!("{} {} ", ui::accent(name), ui::dim("on")));
@@ -37,8 +38,9 @@ pub fn chat(cfg: &Value, exe: &Path, model: &Model, arc: Option<String>, system:
         });
     }
 
-    let mut history: Vec<Value> = system(Some(ctx)).into_iter().collect();
-    let kept = history.len();
+    // The instructions come first. What they say about ArcProof depends on the request being answered (request.rs).
+    let mut history: Vec<Value> = system(Some(ctx), "").into_iter().collect();
+    let kept = |history: &[Value]| history.first().is_some_and(|m| m["role"] == "system") as usize;
     while let Some(line) = next_line(&mut editor) {
         let line = line.trim();
         let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -46,11 +48,17 @@ pub fn chat(cfg: &Value, exe: &Path, model: &Model, arc: Option<String>, system:
             "" => continue,
             "/bye" | "/exit" | "/quit" if rest.is_empty() => break,
             "/help" if rest.is_empty() => println!("{}", ui::dim(HELP)),
-            "/clear" if rest.is_empty() => { history.truncate(kept); println!("{}", ui::dim("  the model has forgotten this chat")); }
-            "/save" => save(&history[kept..], &label, rest.trim()),
+            "/clear" if rest.is_empty() => { history.truncate(kept(&history)); println!("{}", ui::dim("  the model has forgotten this chat")); }
+            "/save" => save(&history[kept(&history)..], &label, rest.trim()),
             "/rc" => println!("{}", ui::dim(&format!("  this chat cannot do that yet: arcflare run {} --rc", model.id))),
             "/update" | "/report" => println!("{}", ui::dim(&format!("  this chat cannot do that yet: arcflare {}", &command[1..]))),
-            _ => reply(port, &id, &mut history, line, &sampling),
+            _ => {
+                let asked: Vec<&str> = history.iter().filter(|m| m["role"] == "user").filter_map(|m| m["content"].as_str()).chain([line]).collect();
+                let first = system(Some(ctx), request_of(&asked));
+                history.splice(..kept(&history), first);
+                if let Some(tip) = arcproof::offer(line) { println!("{}", ui::dim(&format!("  tip: {tip}"))); }
+                reply(port, &id, &mut history, line, &sampling)
+            }
         }
     }
 }
