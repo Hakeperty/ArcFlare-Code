@@ -104,6 +104,28 @@ test("an Arc: its instructions go to the model and never to the phone, with its 
   c.stopAll(); busy.stopAll();
 });
 
+test("an Arc on the phone leaves ArcProof's guide out when the request is for another language", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "phonechat-ap-")), saved = process.env.ARCFLARE_HOME;
+  t.after(() => { if (saved === undefined) delete process.env.ARCFLARE_HOME; else process.env.ARCFLARE_HOME = saved; fs.rmSync(home, { recursive: true, force: true }); });
+  process.env.ARCFLARE_HOME = home;
+  fs.mkdirSync(path.join(home, "arcproof", "bin"), { recursive: true });
+  fs.writeFileSync(path.join(home, "arcproof", "bin", process.platform === "win32" ? "arcproof.exe" : "arcproof"), "x");
+  fs.writeFileSync(path.join(home, "arcproof", "guide.md"), "GUIDE");
+  const m = await model(t);
+  const c = phoneChat(m.port, { backend: async () => ({ port: m.port, model: "m", nCtx: 32768, modelRef: "m" }) });
+  const ask = async (...said) => {
+    await all(c, "me", c.start("me", said.map((content, i) => ({ role: i % 2 ? "assistant" : "user", content })), 100, { arc: "arc-x" }).id);
+    return m.seen.bodies.at(-1).messages[0].content;
+  };
+  assert.match(await ask("Write a tool that counts words"), /GUIDE/);
+  for (const said of [["Write a Python script"], ["Write a Python script", "ok", "now make it faster"]]) {
+    const system = await ask(...said);
+    assert.match(system, /^SECRET ORDERS[\s\S]*not for this request/);
+    assert.doesNotMatch(system, /GUIDE/);
+  }
+  c.stopAll();
+});
+
 // ---- over the hub's API
 function serve(t, role, chat) {
   const sessions = { t1: { user: { username: "alice", role }, session: { id: "s1" }, csrf: "c1" }, t2: { user: { username: "bob", role }, session: { id: "s2" }, csrf: "c1" } };
