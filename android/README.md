@@ -231,6 +231,7 @@ behavioural test, because a real out-of-memory failure cannot be made here.
   chips get settings from RAM and core speeds.
 - **Checked here:** the engine was built for arm64 with the NDK, and the same `arcflare_llm.cpp` and `LlamaEngine.java`
   were run on a Linux x86 machine with the real Qwen3 0.6B (load, a two-turn chat, stop, a too-long conversation, free).
+  Again on 2026-12-25 with Qwen3 1.7B: an answer without thinking, one with it, one without it after that, a too-long one.
 
 ### Programs in ArcProof
 
@@ -583,8 +584,9 @@ Nothing below was executed on Android. Check each on a real phone (Android 8+ wi
     picker, the grant after a restart, every file tool and its undo, reading only, Stop sharing, and paths and links out
     of the folder. Still open: the same on a real phone, an SD card and a cloud provider's folder (some cloud
     folders cannot rename or move: the app then says so); that a new file keeps the name it was given; and how fast and
-    how well the models work with the tools on a phone. Also open: Arc Think and Arc Code at the speed of
-    a phone, and "Check on your computer" through the tunnel.
+    how well the models work with the tools on a phone. On 2026-12-25 "Save in ..." made an
+    `.arcp` file there with the real plugin, and Undo took it away (with a made-up answer of the model). Also open: Arc
+    Think and Arc Code at the speed of a phone, and "Check on your computer" through the tunnel.
 21. **The assistant (ArcFlare Agent):** that Settings offers the app as Digital assistant app on the Galaxy S24 Ultra
     and on a Pixel; that the gesture opens the Local AI chat (through `startAssistantActivity` or the fallback); that
     the session leaves no window over the app; which apps reach `ArcRecognitionService` while ArcFlare Agent is the
