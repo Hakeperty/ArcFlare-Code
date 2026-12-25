@@ -45,7 +45,7 @@ test("an Arc has the strong rule and the whole guide in its instructions", () =>
   install();
   for (const surface of ["chat", "agent"]) {
     const text = arcs.compose(code(), { surface, extra: "Answer in Swedish." });
-    assert.match(text, /it is the language you write in/);
+    assert.match(text, /it is the language you write new programs in/);
     assert.match(text, /GUIDE: every loop has invariants/);
     assert.ok(text.includes(`${compiler} check <file>`) && !text.includes("{compiler}"), "it names the compiler");
     assert.ok(text.startsWith("You are Arc Code"), "who it is still comes first");
@@ -99,7 +99,7 @@ test("a chat from the phone hears of it after the chat's own instructions", () =
   const plain = { arc: () => null };
   assert.match(system.call(plain, { system: "Be brief." }, 32768), /^Be brief\.\n\n## ArcProof[\s\S]*GUIDE/);
   assert.strictEqual(system.call(plain, { system: "Be brief." }, 4096), "Be brief.");
-  assert.match(system.call({ arc: code }, {}, 32768), /it is the language you write in[\s\S]*GUIDE/);
+  assert.match(system.call({ arc: code }, {}, 32768), /it is the language you write new programs in[\s\S]*GUIDE/);
 });
 
 test("with the ArcProof adapter a model gets a few lines and no guide, decided in one place", () => {
@@ -124,6 +124,7 @@ test("with the ArcProof adapter a model gets a few lines and no guide, decided i
   assert.doesNotMatch(a.system, /skill_load with "arcproof"|- arcproof:/);
   assert.match(agent().system, /- arcproof:/);
   assert.doesNotMatch(arcproof.forHarness({ adapter: true }), /GUIDE|skill_load/);
+  assert.match(arcproof.forChat({ adapter: true, message: "Write a Python script" }), /not for this request/);
   // Without the compiler the adapter changes nothing: nothing is said.
   fs.rmSync(dir, { recursive: true, force: true });
   assert.strictEqual(arcproof.forChat({ adapter: true }), "");
@@ -204,4 +205,47 @@ test("without the compiler, the first request for a new program brings one line 
   skills.setEnabled("arcproof", false, HOME);
   assert.strictEqual(arcproof.offer("Write a tool that counts words", linux), "");
   skills.setEnabled("arcproof", true, HOME);
+});
+
+test("a request that calls for another language gets the rule without the guide in a chat, and a line beside it in the agent", async () => {
+  install();
+  for (const q of ["Write a Python script that renames files", "Make a web page with a button", "Average 21.5 and 19.25",
+    "Make a desktop app with a window", "Write a SQL query for customers", "Fix this:\n```rust\nfn f() {}\n```"]) {
+    assert.ok(arcproof.wantsOther(q), q);
+    const text = arcs.compose(code(), { surface: "chat", message: q });
+    assert.match(text, /not for this request/, q);
+    assert.doesNotMatch(text, /GUIDE/, q);
+    assert.match(arcproof.forChat({ message: q }), /^## ArcProof\n[\s\S]*not for this request/);
+  }
+  for (const q of ["Write a binary search.", "Write a tool that counts words", "What does this do?\n```arcproof\nfn f() {}\n```", ""]) {
+    assert.ok(!arcproof.wantsOther(q), q);
+    assert.match(arcs.compose(code(), { surface: "chat", message: q }), /GUIDE/, q);
+  }
+  // Words that mean something else, and a request that names ArcProof itself.
+  for (const q of ["Write shell sort", "The maximum in every sliding window of size 3", "Convert a decimal number to binary", "Check an IP like 192.168.0.1",
+    "Translate this Python function to ArcProof", "Write it in ArcProof, not Python", "Factorial without recursion"]) assert.ok(!arcproof.wantsOther(q), q);
+  for (const q of ["Write quick sort in C++", "Now in C#, please", "Write a recursive factorial", "Write it in Python, not ArcProof"]) assert.ok(arcproof.wantsOther(q), q);
+  // "Make it faster" says nothing by itself: the request before it decides.
+  const user = (content) => ({ role: "user", content }), said = { role: "assistant", content: "ok" };
+  assert.strictEqual(arcproof.requestOf([user("Write a Python tool"), said, user("now make it faster")]), "Write a Python tool");
+  assert.strictEqual(arcproof.requestOf([user("Write a Python tool"), said, user("Write a tool that counts words")]), "Write a tool that counts words");
+  assert.strictEqual(arcproof.requestOf([]), "");
+  // A model with a small context heard nothing of ArcProof, so there is nothing to take back.
+  assert.strictEqual(arcproof.forChat({ nCtx: 8192, message: "Write a Python script" }), "");
+  // The agent's instructions are the cached prefix and stay the same; the request gets a line instead.
+  let sent = null;
+  const a = agent();
+  a.loop = async () => { sent = a.messages.at(-1).content; return { ok: true }; };
+  const before = a.system;
+  await a.send("Write this in JavaScript: a debounce function");
+  assert.match(sent, /^Write this in JavaScript: a debounce function\n\n\[ArcFlare: this request names another language/);
+  assert.strictEqual(a.system, before);
+  await a.send("Write a tool that counts words");
+  assert.strictEqual(sent, "Write a tool that counts words");
+  // An agent that was not told about ArcProof gets no line either.
+  assert.strictEqual(arcproof.turnNote("Write it in Python", "You are an agent."), "");
+  // A chat from the phone is decided by its last request.
+  const system = ChatManager.prototype._system;
+  assert.match(system.call({ arc: () => null }, { messages: [{ role: "user", content: "Write a Python script" }] }, 32768), /not for this request/);
+  assert.match(system.call({ arc: () => null }, { messages: [{ role: "user", content: "Write a tool" }] }, 32768), /GUIDE/);
 });

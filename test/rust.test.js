@@ -428,7 +428,7 @@ test("both versions tell a model the same about ArcProof", { ...needsFake, timeo
   const both = async (...args) => { asked = []; await same(["run", ...args], { extra }); assert.strictEqual(asked.length, 2); assert.deepStrictEqual(asked[1], asked[0]); return asked[1]; };
   try {
     room = 32768;
-    assert.match((await both("--arc", "arc-code", "proof-7b", "q"))[0].content, /it is the language you write in[\s\S]*GUIDE[\s\S]*not for sharing/);
+    assert.match((await both("--arc", "arc-code", "proof-7b", "q"))[0].content, /it is the language you write new programs in[\s\S]*GUIDE[\s\S]*not for sharing/);
     assert.match((await both("proof-7b", "q"))[0].content, /^## ArcProof\n[\s\S]*GUIDE: every loop\nhas invariants\.$/);
     room = 8192;
     assert.strictEqual((await both("proof-7b", "q")).length, 1);

@@ -495,7 +495,7 @@ async function askOnce(cfg, m, question, { system, sampling }) {
     ({ port, servedId: id, ctx } = r);
   }
   if (!ctx && require("../lib/arcproof").active()) ctx = await engine.servedContext(port, id);
-  const first = system(ctx);
+  const first = system(ctx, text);
   const messages = [...(first ? [{ role: "system", content: first }] : []), { role: "user", content: text }];
   try {
     const out = await chatOnce(port, id, messages, (p) => process.stdout.write(p), sampling, { onThink: () => note("thinking") });
@@ -508,8 +508,11 @@ async function repl(port, modelId, opts = {}) {
   const readline = require("readline");
   const rc = require("../lib/rc");
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  // An Arc's instructions go first and stay there; they are never printed.
-  const history = opts.system ? [{ role: "system", content: opts.system }] : [];
+  // An Arc's instructions go first and stay there; they are never printed. `opts.system` can be a function of the request being
+  // answered: what is said about ArcProof depends on it (lib/arcproof.js, plan).
+  const systemFor = typeof opts.system === "function" ? opts.system : () => opts.system || null;
+  const first = systemFor("");
+  const history = first ? [{ role: "system", content: first }] : [];
   console.log(`  ${c.dim("chatting with")} ${c.accent(opts.label || modelId)} ${c.dim("— /help for commands · /bye to exit")}\n`);
   updateBanner(loadConfig());
   // stdin can end under us — piped input running out, or Ctrl-D. readline
@@ -536,7 +539,7 @@ async function repl(port, modelId, opts = {}) {
       if (line === "/update" || line.startsWith("/update ")) { await slashUpdate(line); continue; }
       if (line === "/report" || line.startsWith("/report ")) { await slashReport(line); continue; }
       if (line === "/help") { console.log(c.dim("  /clear start over · /save [file.md] keep this chat · Ctrl-C stop a reply\n  /rc remote control · /update · /report · /bye")); continue; }
-      if (line === "/clear") { history.length = opts.system ? 1 : 0; console.log(c.dim("  the model has forgotten this chat")); continue; }
+      if (line === "/clear") { history.length = history[0] && history[0].role === "system" ? 1 : 0; console.log(c.dim("  the model has forgotten this chat")); continue; }
       if (line === "/save" || line.startsWith("/save ")) {
         const file = path.resolve(line.slice(5).trim() || `arcflare-chat-${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}.md`);
         const text = chatMarkdown(history, opts.label || modelId);
@@ -550,6 +553,9 @@ async function repl(port, modelId, opts = {}) {
     }
     const live = remote && remote.active ? remote : null;
     if (live) live.emit({ type: "user", text: line, from: got.from });
+    const sys = systemFor(require("../lib/arcproof").requestOf([...history, { role: "user", content: line }]));
+    if (history[0] && history[0].role === "system") { if (sys) history[0].content = sys; else history.shift(); }
+    else if (sys) history.unshift({ role: "system", content: sys });
     history.push({ role: "user", content: line });
     // Once per computer: how to get ArcProof, the first time someone asks for a new program and it is not here.
     const tip = got.from === "remote" ? "" : require("../lib/arcproof").offer(line);
@@ -692,7 +698,7 @@ async function interactive(argv) {
     return;
   }
   if (chosen.builtin) {
-    await repl(port, servedId, { system: require("../lib/arcproof").forChat({ nCtx: ctx }) || null });
+    await repl(port, servedId, { system: (message) => require("../lib/arcproof").forChat({ nCtx: ctx, message }) || null });
     return;
   }
   const told = harness.arcproof(chosen, require("../lib/arcproof").forHarness(), { bin: det.bin });
@@ -2386,7 +2392,8 @@ async function main() {
       const words = after.length && !after[0].startsWith("-") ? after : [];
       const m = got && (got.named || !want) ? arcModel(got.arc, all, cfg) : models.resolve(all, want);
       if (!m) die(`no model matching "${want || ""}"${await hubHint(cfg, want)}`);
-      const system = (nCtx) => (got ? require("../lib/arcs").compose(got.arc, { surface: "chat", nCtx }) : require("../lib/arcproof").forChat({ nCtx })) || null;
+      // `message`: the request being answered, which decides how much is said about ArcProof (lib/arcproof.js, plan).
+      const system = (nCtx, message) => (got ? require("../lib/arcs").compose(got.arc, { surface: "chat", nCtx, message }) : require("../lib/arcproof").forChat({ nCtx, message })) || null;
       // Same rule as the agent: what the model file declares (its authors' tuning, top_k included) beats the Arc's general setting.
       const sampling = got ? { ...(got.arc.sampling || {}), ...((models.loadMeta(m) || {}).sampling || {}) } : null;
       if (words.length) return askOnce(cfg, m, words.join(" "), { system, sampling });
@@ -2397,7 +2404,7 @@ async function main() {
       console.log(`  ${c.green(ui.sym.ok)} ${got ? `${c.accent(got.arc.name)} ${c.dim("on")} ` : ""}${c.accent(id)} @ ${ui.fmtTokens(ctx)} ctx\n`);
       await repl(port, id, {
         rc: argv.includes("--rc"),
-        system: system(ctx),
+        system: (message) => system(ctx, message),
         label: got ? got.arc.name : null,
         sampling,
       });
@@ -2451,7 +2458,7 @@ async function main() {
         });
         return;
       }
-      if (h.builtin) { await repl(port, id, { system: require("../lib/arcproof").forChat({ nCtx: ctx }) || null }); return; }
+      if (h.builtin) { await repl(port, id, { system: (message) => require("../lib/arcproof").forChat({ nCtx: ctx, message }) || null }); return; }
       const told = harness.arcproof(h, require("../lib/arcproof").forHarness(), { bin: det.bin });
       if (told.note) console.log(`  ${c.dim(told.note)}`);
       const child = await h.launch({ bin: det.bin, model: { id }, port, args: extra, approve, env: told.env });
