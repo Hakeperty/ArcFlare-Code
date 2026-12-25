@@ -118,6 +118,12 @@ test("with the ArcProof adapter a model gets a few lines and no guide, decided i
   // A small context does not take the rule away from an adapter, which needs no room for the guide.
   assert.match(arcs.compose(code(), { surface: "chat", nCtx: 4096, adapter: true }), /ArcProof first/);
   assert.match(arcproof.forChat({ adapter: true }), /not checked yet/);
+  // The guide never comes in another way: not as the skill in the agent, and not in a harness.
+  const a = agent({ adapter: true });
+  assert.match(a.system, /## ArcProof first/);
+  assert.doesNotMatch(a.system, /skill_load with "arcproof"|- arcproof:/);
+  assert.match(agent().system, /- arcproof:/);
+  assert.doesNotMatch(arcproof.forHarness({ adapter: true }), /GUIDE|skill_load/);
   // Without the compiler the adapter changes nothing: nothing is said.
   fs.rmSync(dir, { recursive: true, force: true });
   assert.strictEqual(arcproof.forChat({ adapter: true }), "");
