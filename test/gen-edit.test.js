@@ -45,7 +45,7 @@ test("a clip is cut where the picture jumps, and a long take in its pauses", () 
 
 test("a plan is checked: unknown and repeated shots go, numbers are kept in range, flags win", () => {
   const shots = [shot(1, 0, 4), shot(2, 4, 8)];
-  const p = E.readPlan("Here you go: " + answer({ style: "disco", shots: [...use(2, 9, 2), { shot: 1, seconds: -3, speed: 50, caption: "a\nb" }] }), shots, { shape: "tall" });
+  const p = E.readPlan("Here you go: " + answer({ style: "disco", shots: [...use(2, 9, 2), { shot: 1, seconds: -3, speed: 50, caption: "a\n\u009bb" }] }), shots, { shape: "tall" });
   assert.deepStrictEqual(p.shots.map((s) => [s.shot.id, s.seconds, s.speed, s.caption]), [[2, 0, 1, ""], [1, 0, 2, "a b"]]);
   assert.deepStrictEqual([p.style, p.shape], ["clean", "tall"]);
   assert.deepStrictEqual(E.readPlan(answer({ leave_out: [1], shots: use(1, 2) }), shots).shots.map((s) => s.shot.id), [2], "a shot that does not fit stays out");
