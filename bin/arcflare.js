@@ -468,6 +468,23 @@ function chatMarkdown(history, name) {
     .map((m) => `## ${m.role === "user" ? "You" : name}\n\n${m.content.trim()}\n`).join("\n");
 }
 
+/** Have `m` loaded, without a word on stdout: { port, id, ctx }. `ctx` is known only when it was loaded now. */
+async function loadQuietly(cfg, m, note) {
+  let port = cfg.port || DEFAULT_PORT, ctx;
+  // A model the running server already has is used as it is: a script asking ten questions loads it once.
+  let id = !usesLmStudio(cfg) && (await engine.status(port)).running ? await engine.servedIdForFile(port, m.file) : null;
+  if (!id) {
+    note(`loading ${displayName(m)}`);
+    const { best } = contextChoices(m, await planningBudget(cfg));
+    const r = await serve.prepareModel(cfg, m, best.ctx, best.cacheType).catch((e) => ({ failed: true, error: e.message, log: e.log, code: e.code }));
+    if (r.code === "NO_ENGINE") die("llama.cpp isn't installed: run arcflare engine install");
+    if (r.log) process.stderr.write(r.log + "\n");
+    if (r.failed) die(`could not load ${displayName(m)}: ${r.error}`);
+    ({ port, servedId: id, ctx } = r);
+  }
+  return { port, id, ctx };
+}
+
 /**
  * `arcflare run <model> "question"`: one answer, then exit. Text piped in is read as part of the question.
  * Only the answer goes to stdout, so it can be piped on or saved.
@@ -482,18 +499,7 @@ async function askOnce(cfg, m, question, { system, sampling }) {
     clearTimeout(waiting);
   }
   const text = piped.trim() ? `${question}\n\n${piped.trim()}` : question;
-  let port = cfg.port || DEFAULT_PORT, ctx;
-  // A model the running server already has is used as it is: a script asking ten questions loads it once.
-  let id = !usesLmStudio(cfg) && (await engine.status(port)).running ? await engine.servedIdForFile(port, m.file) : null;
-  if (!id) {
-    note(`loading ${displayName(m)}`);
-    const { best } = contextChoices(m, await planningBudget(cfg));
-    const r = await serve.prepareModel(cfg, m, best.ctx, best.cacheType).catch((e) => ({ failed: true, error: e.message, log: e.log, code: e.code }));
-    if (r.code === "NO_ENGINE") die("llama.cpp isn't installed: run arcflare engine install");
-    if (r.log) process.stderr.write(r.log + "\n");
-    if (r.failed) die(`could not load ${displayName(m)}: ${r.error}`);
-    ({ port, servedId: id, ctx } = r);
-  }
+  let { port, id, ctx } = await loadQuietly(cfg, m, note);
   if (!ctx && require("../lib/arcproof").active()) ctx = await engine.servedContext(port, id);
   const first = system(ctx, text);
   const messages = [...(first ? [{ role: "system", content: first }] : []), { role: "user", content: text }];
@@ -796,6 +802,7 @@ const HELP_GROUPS = [
     ["arcflare gen", "", "the 3D, speech, picture and video models"],
     ["arcflare gen image", "\"prompt\"", "text to a picture (.png); --size, --steps, --seed"],
     ["arcflare gen video", "\"prompt\"", "text to .mp4; --image pic.png animates a picture; --size, --frames, -m"],
+    ["arcflare gen edit", "\"prompt\" <clips>", "a local model edits your own clips; --style, --shape, --length, --music"],
     ["arcflare gen 3d", "<image>", "image to mesh (.glb); --prompt \"...\" for text"],
     ["arcflare say", "\"text\"", "speak it: --like clip.wav copies a voice, --describe \"...\" makes one, --as <saved>, --play"],
     ["arcflare voice", "[save|list|rm]", "saved voices: arcflare voice save narrator --like clip.wav"],
@@ -1106,7 +1113,8 @@ function flag(argv, name) {
 const GEN_FLAGS_WITH_VALUES = ["--model", "-m", "--out", "-o", "--steps", "--seed", "--octree",
   "--faces", "--prompt", "-p", "--torch", "--torch-from", "--device",
   "--voice", "--ref", "--ref-text", "--lang", "--speed", "--instruct", "--file",
-  "--image", "--size", "--frames", "--fps", "--guidance"];
+  "--image", "--size", "--frames", "--fps", "--guidance",
+  "--style", "--shape", "--length", "--music"];
 
 /** Positional arguments, skipping every flag and the value it takes. */
 function positionals(argv) {
@@ -1461,6 +1469,45 @@ async function genCommand(cfg, argv) {
     return;
   }
 
+  if (sub === "edit") {
+    const editor = require("../lib/gen/edit");
+    const rest = argv.slice(2);
+    const opts = { words: [...positionals(rest), flag(rest, "--prompt") || flag(rest, "-p") || ""], style: flag(rest, "--style"), shape: flag(rest, "--shape"), length: flag(rest, "--length"),
+      music: flag(rest, "--music"), out: flag(rest, "--out") || flag(rest, "-o") };
+    // Before a model is loaded: a request that cannot work, or no ffmpeg.
+    try { editor.checkEdit(opts); await editor.abilities(); } catch (e) { die(e.message); }
+    const all = models.discover({ meta: true });
+    const want = flag(rest, "--model") || flag(rest, "-m");
+    const m = want ? models.resolve(all, want) : models.resolve(all, cfg.lastModel) || all[0];
+    if (!m) die(want ? `no model matching "${want}"` : "editing needs a chat model on this computer: arcflare shop shows what fits");
+    const { port, id } = await loadQuietly(cfg, m, (t) => console.log(`  ${c.dim(t)}`));
+    if (!m.mmproj) console.log(`  ${c.dim(`${displayName(m)} cannot see pictures, so it chooses by file name, length, movement and sound. A vision model (-m) also looks at each shot.`)}`);
+    const spin = ui.spinner("starting");
+    const t0 = Date.now();
+    // Ctrl+C ends the edit in order, so that its temporary files go too.
+    const stop = new AbortController();
+    process.once("SIGINT", () => stop.abort());
+    let r;
+    try {
+      r = await editor.edit({ ...opts, signal: stop.signal, sees: Boolean(m.mmproj),
+        // Thinking first would use up the room for the plan.
+        ask: (messages, options) => chatOnce(port, id, messages, () => {}, { ...options, chat_template_kwargs: { enable_thinking: false } }, { signal: stop.signal }),
+        onStage: (s) => spin.update(`${s} ${ui.sym.dot} ${((Date.now() - t0) / 1000).toFixed(0)}s`) });
+    } catch (e) {
+      spin.stop(`${c.red(ui.sym.fail)} ${stop.signal.aborted ? "stopped: no video was made" : e.message}`);
+      process.exitCode = 1;
+      return;
+    }
+    spin.stop(`${c.green(ui.sym.ok)} ${r.file}`);
+    console.log(`  ${c.dim(`${r.seconds.toFixed(1)}s ${ui.sym.dot} ${r.width}x${r.height} at ${r.fps} fps ${ui.sym.dot} ${ui.fmtBytes(r.bytes)} ${ui.sym.dot} ${r.plan.style} style ${ui.sym.dot} made in ${((Date.now() - t0) / 1000).toFixed(0)}s`)}`);
+    if (r.plan.title) console.log(`  title: ${r.plan.title}`);
+    for (const p of r.pieces) console.log(`  ${p.at.toFixed(1).padStart(6)}s  ${path.basename(p.shot.clip.file)} ${c.dim(`from ${p.from.toFixed(1)}s for ${p.secs.toFixed(1)}s${p.speed !== 1 ? ` at ${p.speed}x` : ""}`)}${p.caption ? `  "${p.caption}"` : ""}`);
+    if (r.found > r.shots) console.log(`  ${c.dim(`the clips have ${r.found} shots; the model chose from the ${r.shots} longest`)}`);
+    if (r.noText) console.log(`  ${c.red("!")} ${c.dim("your ffmpeg has no drawtext filter, so the title and captions are left out")}`);
+    console.log(`  ${c.dim("your clips are not changed")}`);
+    return;
+  }
+
   if (sub === "tts" || sub === "say" || sub === "speak") {
     const rest = argv.slice(2);
     const file = flag(rest, "--file");
@@ -1537,7 +1584,7 @@ async function genCommand(cfg, argv) {
     return;
   }
 
-  if (sub && !sub.startsWith("-") && !["list", "ls"].includes(sub)) die(`unknown command "gen ${sub}". Use: arcflare gen image, video, 3d, tts, setup, check, default or list`);
+  if (sub && !sub.startsWith("-") && !["list", "ls"].includes(sub)) die(`unknown command "gen ${sub}". Use: arcflare gen image, video, edit, 3d, tts, setup, check, default or list`);
 
   // `arcflare gen` — the table, one section per kind.
   const rows = gen.status(cfg);
