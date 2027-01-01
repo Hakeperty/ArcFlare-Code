@@ -79,6 +79,17 @@ jobs:
             arcflare ls --json | tee models.json
             grep -q sizeBytes models.json'
 
+      - name: The installer and arcflare update work with npm 12, which refuses web addresses by default
+        if: ${{ matrix.distro == 'ubuntu:24.04' }}
+        shell: sh
+        run: |
+          su - tester -c 'set -e
+            export PATH="$HOME/.arcflare/node/bin:$PATH"
+            npm install -g npm@12
+            npm --version | grep "^12"
+            curl -fsSL https://arcflare.net/install.sh | sh -s -- --no-engine
+            arcflare update --yes'
+
       - name: Desktop installer (curl -fsSL https://arcflare.net/install-desktop.sh | sh)
         if: ${{ !startsWith(matrix.distro, 'alpine') }}
         shell: sh
