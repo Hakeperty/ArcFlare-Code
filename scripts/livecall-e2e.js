@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 // A whole real call with the real voice (arcflare phone call setup first): a pretend phone and person, a pretend model.
-// The person listens, asks for a long story, interrupts it, asks something else and says goodbye.
+// The person says hello into the first line, listens, asks for a long story, interrupts it, asks something else and says goodbye.
 //   node scripts/livecall-e2e.js
 const assert = require("node:assert");
 const fs = require("fs");
@@ -13,7 +13,7 @@ const { LiveCalls, worker } = require("../lib/hub/livecall");
 const { fakePhone, connect } = require("../test/_livecall-phone");
 
 const LONG = "Sure. " + ["one", "two", "three", "four", "five", "six"].map((n) => `This is sentence number ${n}, and it keeps going for quite a while.`).join(" ");
-const LINES = ["Yes, tell me everything about it.", "Stop. Which version is it?", "Okay, thank you, bye bye."];
+const LINES = ["Yes, tell me everything about it.", "Stop. Which version is it?", "Okay, thank you, bye bye.", "Hello?"];
 const MAKE = `
 import sys, types, numpy as np
 sys.path.insert(0, sys.argv[1]); import livecall, json
@@ -55,10 +55,17 @@ const later = (ms) => new Promise((r) => setTimeout(r, ms));
   const push = await next;
   console.log(`it rings after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
-  // The phone: plays what arrives in real time, and sends its microphone every 20 ms.
-  let queued = 0, last = Date.now(), lastSound = 0, flushed = 0;
+  // The phone: plays what arrives in real time, and sends its microphone every 20 ms. Its network stands still for 0.5 s every 2 s.
+  let queued = 0, last = Date.now(), lastSound = 0, flushed = 0, gaps = 0;
+  const held = [];
+  const net = setInterval(() => { if (Date.now() % 2000 > 500) for (const m of held.splice(0)) arrive(...m); }, 5);
   const now = () => { const t = Date.now(); queued = Math.max(0, queued - (t - last) * 48); last = t; if (queued > 0) lastSound = t; return t; };
-  const c = connect(push.urls[0], phone.key, (type, data) => { now(); if (type === "a") { queued += data.length; lastSound = Date.now(); } if (type === "f") { queued = 0; flushed ||= Date.now(); } });
+  const c = connect(push.urls[0], phone.key, (...m) => held.push(m));
+  function arrive(type, data) {
+    now();
+    if (type === "a") { if (!queued && Date.now() - lastSound < 400 && !flushed) gaps++; queued += data.length; lastSound = Date.now(); }
+    if (type === "f") { queued = 0; flushed ||= Date.now(); }
+  }
   await c.open;
   c.say("ringing");
   c.say("answer");
@@ -67,11 +74,14 @@ const later = (ms) => new Promise((r) => setTimeout(r, ms));
     now();
     for (; at < Date.now(); at += 20) { const f = Buffer.alloc(640); mic.copy(f, 0, 0, 640); mic = mic.subarray(640); if (c.ws.readyState === 1) c.send("a", f); }
   }, 10);
-  const quiet = async () => { await later(500); while (Date.now() - lastSound < 1000) await later(20); };
+  const quiet = async () => { await later(500); while (Date.now() - lastSound < 2200) await later(20); };
   const say = async (i) => { const from = Date.now(); mic = lines[i]; while (mic.length) await later(5); return { from, to: Date.now() }; };
   const answer = async (since) => { while (lastSound < since + 50) await later(5); return ((Date.now() - since) / 1000).toFixed(2); };
 
+  await later(700);
+  await say(3);
   await quiet();
+  flushed = 0;
   let s = await say(0);
   console.log(`first answer ${await answer(s.to)} s after they stopped talking`);
   await later(4000);
@@ -84,11 +94,14 @@ const later = (ms) => new Promise((r) => setTimeout(r, ms));
   await say(2);
   let r; do r = await live.wait(id, r ? r.version : -1, 20_000); while (!r.done);
   clearInterval(tick);
+  clearInterval(net);
+  console.log(`${gaps} gaps in the voice`);
   for (const t of r.turns) console.log(`  ${t.who}: ${t.text}`);
   console.log(`  ${r.status}: ${r.why}`);
   const said = r.turns.filter((t) => t.who === "agent").map((t) => t.text).join(" ");
   assert.deepStrictEqual([r.status, r.why], ["ended", "the talk was finished"]);
-  assert.ok(flushed && stop < 1, "it stops when it is interrupted");
+  assert.ok(said.startsWith("Hi, the desktop release is ready. Do you have a minute?"), "a hello does not cut the first line");
+  assert.ok(flushed && stop < 1.2, "it stops when it is interrupted");
   assert.ok(/1\.13\.1/.test(said) && !said.includes("number six"), "only what was said out loud is in the transcript");
   assert.ok(asked.length >= 3 && !JSON.stringify(asked[1]).includes("number six"), "the model is told only what was said out loud");
   console.log("ok");

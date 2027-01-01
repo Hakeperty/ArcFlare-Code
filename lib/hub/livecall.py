@@ -7,8 +7,8 @@ person speaks, and the model is told only the sentences that were said out loud.
 
 stdin and stdout carry messages: one byte of type, four bytes of length (big endian), the data.
   in:  c config (JSON, first), g the person picked up, a their voice (16 kHz, 16-bit mono)
-  out: r ready (the first line is made), a speech (24 kHz, 16-bit mono, sent as it is played), f drop what is not played yet,
-       t a turn (JSON {who, text}), h hang up (JSON {why})
+  out: r ready (the first line is made), a speech (24 kHz, 16-bit mono, sent a second ahead), f drop what is not played yet,
+       s a sentence begins (JSON text), t a turn (JSON {who, text}), h hang up (JSON {why})
 """
 import json
 import os
@@ -110,13 +110,16 @@ class Speech:
 
 
 class Player:
-    """Sends speech in 20 ms steps, a little ahead of time, so that it can stop almost at once."""
+    """Sends speech in 20 ms steps, a second ahead of time, so that an uneven network does not make it choppy. The phone
+    drops what it has not played when it gets "f", and the part it dropped is kept here."""
     STEP = OUT // 50 * 2
-    AHEAD = 0.1
+    AHEAD = 1.0
+    FIRST = 0.3     # this much sound must be ready before it starts, or starts again after a gap
 
     def __init__(self, wire):
         self.wire, self.lock = wire, threading.Lock()
-        self.q, self.spoken, self.paused, self.turn, self.at = [], [], True, 0, time.monotonic()
+        self.q, self.sent, self.spoken, self.paused, self.turn = [], [], [], True, 0
+        self.at = time.monotonic()      # when the phone has played all it got
         threading.Thread(target=self._run, daemon=True).start()
 
     def put(self, turn, text, pcm):
@@ -126,45 +129,64 @@ class Player:
             if self.q and self.q[-1][0] == text:
                 self.q[-1][1] += pcm
             else:
-                self.q.append([text, bytearray(pcm)])
+                self.q.append([text, bytearray(pcm), time.monotonic()])
             return True
+
+    def _played(self, now):
+        while self.sent and self.sent[0][0] <= now:
+            text = self.sent.pop(0)[1]
+            if not self.spoken or self.spoken[-1] != text:
+                self.spoken.append(text)
+                self.wire.send("s", text)      # so that it is kept when they hang up before the next turn
+
+    def _flush(self):
+        now = time.monotonic()
+        self._played(now)
+        for _, text, pcm in reversed(self.sent):
+            if self.q and self.q[0][0] == text:
+                self.q[0][1][:0] = pcm
+            else:
+                self.q.insert(0, [text, bytearray(pcm), 0])
+        self.sent, self.at = [], min(self.at, now)
+        self.wire.send("f")
 
     def pause(self):
         with self.lock:
-            if self.paused:
-                return
-            self.paused = True
-        self.wire.send("f")
+            if not self.paused:
+                self.paused = True
+                self._flush()
 
     def new_turn(self):
         """Forgets what is not said yet. Returns the new turn's number and the sentences that were at least begun."""
         with self.lock:
+            self._played(time.monotonic())
+            if self.sent:
+                self._flush()
             said, self.spoken, self.q, self.paused = self.spoken, [], [], False
             self.turn += 1
             return self.turn, said
 
     def busy(self):
         with self.lock:
-            return bool(self.q)
+            return bool(self.q) or self.at > time.monotonic()
 
     def _run(self):
-        t = time.monotonic()
         while True:
-            out = b""
             with self.lock:
-                if self.q and not self.paused:
-                    text, pcm = self.q[0]
-                    if not self.spoken or self.spoken[-1] != text:
-                        self.spoken.append(text)
+                now = time.monotonic()
+                self._played(now)
+                # Starting from silence: wait for enough sound, or for a short line until it had the time to be made.
+                ready = self.at > now or self.q and (len(self.q[0][1]) >= self.FIRST * OUT * 2 or len(self.q) > 1 or now - self.q[0][2] > self.FIRST)
+                while ready and self.q and not self.paused and self.at - now < self.AHEAD:
+                    text, pcm, _ = self.q[0]
                     out = bytes(pcm[:self.STEP])
                     del pcm[:self.STEP]
                     if not pcm:
                         self.q.pop(0)
-                    self.at = time.monotonic()
-            if out:
-                self.wire.send("a", out)
-            t = max(t + 0.02, time.monotonic() - self.AHEAD)
-            time.sleep(max(0, t - time.monotonic()))
+                    self.sent.append((max(self.at, now), text, out))
+                    self.at = max(self.at, now) + len(out) / 2 / OUT
+                    self.wire.send("a", out)
+            time.sleep(0.02)
 
 
 class Call:
@@ -241,6 +263,10 @@ class Call:
         if not re.search(r"\w", text):
             self.pl.paused = False      # a cough or a noise: go on where the voice stopped
             return
+        if self.pl.turn == 0 and self.pl.busy() and len(text.split()) < 3:
+            self.pl.paused = False      # "Hello?", as people pick up: the first line goes on
+            return
+        self.pl.pause()
         turn, said = self.pl.new_turn()
         for s in said:
             self.note("agent", s)
@@ -252,7 +278,7 @@ class Call:
             return self.wire.send("h", {"why": "the model is busy or not running"})
         self.speak(0, iter([self.cfg["say"]]))      # made before it rings, said when they pick up
         self.wire.send("r")
-        up, buf, quiet = False, b"", 0
+        up, buf, quiet, loud = False, b"", 0, 0
         while True:
             kind, d = self.wire.read()
             if kind is None:
@@ -266,8 +292,11 @@ class Call:
                 self.sp.vad.accept_waveform(np.frombuffer(buf[:1024], np.int16).astype(np.float32) / 32768)
                 buf = buf[1024:]
                 if self.sp.vad.is_speech_detected():
-                    quiet = time.monotonic()
-                    self.pl.pause()     # they speak: be quiet at once
+                    quiet, loud = time.monotonic(), loud + 1
+                    if loud > 5:
+                        self.pl.pause()     # they speak: be quiet. A click or a cough of under 0.3 s does not cut the voice
+                else:
+                    loud = 0
                 while not self.sp.vad.empty():
                     a = np.array(self.sp.vad.front.samples, dtype=np.float32)
                     self.sp.vad.pop()

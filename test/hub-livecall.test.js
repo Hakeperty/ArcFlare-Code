@@ -7,6 +7,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const http = require("http");
+const { spawnSync } = require("child_process");
 const crypto = require("crypto");
 const { LiveCalls } = require("../lib/hub/livecall");
 const { CallBox } = require("../lib/hub/calls");
@@ -22,7 +23,7 @@ let b = Buffer.alloc(0), cfg;
 process.stdin.on("data", (d) => { b = Buffer.concat([b, d]);
   while (b.length >= 5 && b.length >= 5 + b.readUInt32BE(1)) { const t = String.fromCharCode(b[0]), n = b.readUInt32BE(1), m = b.subarray(5, 5 + n); b = b.subarray(5 + n);
     if (t === "c") { cfg = JSON.parse(m); if (cfg.say === "busy") return out("h", JSON.stringify({ why: "the model is busy or not running" })); if (cfg.say === "crash") { console.error("no such model"); process.exit(3); } out("r", ""); }
-    if (t === "g") { out("t", JSON.stringify({ who: "agent", text: cfg.say + "|" + cfg.context + "|" + cfg.brain })); out("a", "hello!"); }
+    if (t === "g") { out("t", JSON.stringify({ who: "agent", text: cfg.say + "|" + cfg.context + "|" + cfg.brain })); out("s", JSON.stringify("Still there?")); out("a", "hello!"); }
     if (t === "a") { if (m.toString() === "bye!") out("h", JSON.stringify({ why: "the talk was finished" })); else { out("f", ""); out("a", m); } } } });`;
 
 async function setup(t, o = {}) {
@@ -57,7 +58,7 @@ test("a call: the wake-up rings the phone, it answers, sound goes both ways, and
   await assert.rejects(live.start({ say: "again" }), /already in a call/);
   c.send("a", "bye!");
   const r = await ended(id);
-  assert.deepStrictEqual([r.status, r.why, r.turns], ["ended", "the talk was finished", [{ who: "agent", text: "Hi.|why|B" }]]);
+  assert.deepStrictEqual([r.status, r.why, r.turns], ["ended", "the talk was finished", [{ who: "agent", text: "Hi.|why|B" }, { who: "agent", text: "Still there?" }]], "also what it was saying when the call ended");
   await c.closed;
   assert.deepStrictEqual(c.got.at(-1), { t: "end", why: "the talk was finished" });
   assert.deepStrictEqual(new CallBox({ dir: path.join(d, "calls") }).history().map((h) => [h.id, h.status, h.from]), [[id, "ended", "Qwen"]], "it is in the list of calls");
@@ -150,4 +151,31 @@ test("a phone that removed the app is forgotten, and the call says that it could
   const { id } = await live.start({ say: "x" });
   assert.match((await ended(id)).why, /could not be sent/);
   assert.deepStrictEqual(live.phones(), {});
+});
+
+test("the voice is sent a second ahead, and what the phone dropped is said again after a noise", { skip: spawnSync("python3", ["-V"]).status !== 0 }, () => {
+  const r = spawnSync("python3", ["-B", "-c", `
+import sys, types, time
+sys.modules["numpy"] = types.ModuleType("numpy"); sys.path.insert(0, sys.argv[1])
+import livecall
+got = []
+class Wire:
+    def send(self, kind, data=b""): got.append((kind, data))
+ms = lambda: sum(len(d) for k, d in got if k == "a") / 48
+p = livecall.Player(Wire())
+p.put(0, "one", bytes(48000)); p.put(0, "two", bytes(48000))
+p.paused = False
+time.sleep(0.3)
+assert 1000 <= ms() <= 1700, ms()
+before = ms()
+p.pause()
+left = sum(len(x[1]) for x in p.q) / 48
+assert before + left > 2500 and p.spoken == ["one"], (before, left, p.spoken)
+p.paused = False
+end = time.monotonic() + 10
+while p.busy() and time.monotonic() < end: time.sleep(0.02)
+assert abs(ms() - before - left) < 1, (ms(), before, left)
+assert p.new_turn() == (1, ["one", "two"]) and [k for k, _ in got if k != "a"] == ["s", "f", "s"], got
+`, path.join(__dirname, "..", "lib", "hub")], { encoding: "utf8" });
+  assert.strictEqual(r.status, 0, r.stderr);
 });
