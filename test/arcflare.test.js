@@ -52,30 +52,33 @@ test("a plain dense model has every layer attending", () => {
 });
 
 test("KV per token matches hand-computed values", () => {
-  // 16 layers * 2 (K+V) * 4 heads * 256 dim * 2 bytes = 65536
-  assert.strictEqual(gguf.kvBytesPerToken(QWEN38_27B, "f16"), 64 * 1024);
-  // 10 layers * 2 * 2 heads * 256 dim * 2 bytes = 20480
-  assert.strictEqual(gguf.kvBytesPerToken(QWEN36_MOE, "f16"), 20 * 1024);
+  // 16 layers + 1 draft head, each 2 (K+V) * 4 heads * 256 dim * 2 bytes = 4096
+  assert.strictEqual(gguf.kvBytesPerToken(QWEN38_27B, "f16"), 17 * 4096);
+  // 10 layers + 1 draft head, each 2 * 2 heads * 256 dim * 2 bytes = 2048
+  assert.strictEqual(gguf.kvBytesPerToken(QWEN36_MOE, "f16"), 11 * 2048);
+  assert.strictEqual(gguf.kvBytesPerToken({ ...QWEN36_MOE, nLayer: 40, nextnLayers: 0 }, "f16"), 10 * 2048);
+  // The draft head's cache stays f16 when the model's is q8_0.
+  assert.strictEqual(gguf.kvBytesPerToken(QWEN36_MOE, "q8_0"), 10 * 2048 * 8.5 / 16 + 2048);
 });
 
 test("q8_0 cache is about half of f16", () => {
-  const f16 = gguf.kvBytesPerToken(QWEN36_MOE, "f16");
-  const q8 = gguf.kvBytesPerToken(QWEN36_MOE, "q8_0");
+  const f16 = gguf.kvBytesPerToken(PLAIN_DENSE, "f16");
+  const q8 = gguf.kvBytesPerToken(PLAIN_DENSE, "q8_0");
   const ratio = q8 / f16;
   assert.ok(ratio > 0.5 && ratio < 0.56, `ratio was ${ratio}`);
 });
 
 test("ignoring the hybrid layout would overestimate 4x", () => {
   // This is the bug that made max context look impossible. Guard against it.
-  const correct = gguf.kvBytesPerToken(QWEN38_27B, "f16");
-  const naive = 65 * 4 * (256 + 256) * 2; // every layer attends
+  const correct = gguf.kvBytesPerToken({ ...QWEN38_27B, nLayer: 64, nextnLayers: 0 }, "f16"); // without the draft head
+  const naive = 64 * 4 * (256 + 256) * 2; // every layer attends
   assert.ok(naive / correct > 3.9, "naive estimate should be ~4x the real one");
 });
 
 test("MLA caches one latent per layer, not separate K and V", () => {
   const per = gguf.kvBytesPerToken(MLA, "f16");
-  // 46 attending layers * (512 + 64) * 2 bytes
-  assert.strictEqual(per, 46 * (512 + 64) * 2);
+  // 46 attending layers and 1 draft head * (512 + 64) * 2 bytes
+  assert.strictEqual(per, 47 * (512 + 64) * 2);
   // and it must be far cheaper than treating it as 20-head MHA
   const asMha = 46 * 20 * (128 + 128) * 2;
   assert.ok(per < asMha / 8);
@@ -922,16 +925,16 @@ test("the index beside the cache is counted as each architecture keeps it", () =
   const every = (n, at) => Array.from({ length: n }, (_, i) => (at(i) ? 1 : 0));
   const mla = { "attention.kv_lora_rank": 512, "rope.dimension_count": 64 };
   const cases = [
-    // [file, architecture, header, cache bytes a token at f16 before the index, indexed layers, values each]
+    // [file, architecture, header, cache bytes a token at f16 before the index, indexed layers and draft heads, values each]
     ["Qwen4-35B-A3B", "qwen4exp", { block_count: 41, nextn_predict_layers: 1, full_attention_interval: 4,
-      "attention.head_count_kv": 2, "attention.key_length": 256 }, 20480, 10, 2 * 128],
+      "attention.head_count_kv": 2, "attention.key_length": 256 }, 20480 + 2048, 11, 2 * 128],
     ["GLM-5.3-Flash", "glm5-next", { block_count: 46, nextn_predict_layers: 1, "attention.kv_lora_rank": 512,
       "rope.dimension_count": 0, "attention.head_count_kv": every(46, (i) => [3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43, 45].includes(i)) }, 12288, 12, 3 * 128],
     ["NemoChonk-Nano-95B", "nemochonk", { block_count: 40, "attention.key_length": 256,
       "attention.head_count_kv": every(40, (i) => [3, 7, 12, 17, 22, 27, 32, 36].includes(i)) }, 8192, 8, 128],
-    ["GLM-5.3", "glm-dsa", { block_count: 79, nextn_predict_layers: 1, ...mla, "attention.head_count_kv": 1 }, 89856, 78, 128],
+    ["GLM-5.3", "glm-dsa", { block_count: 79, nextn_predict_layers: 1, ...mla, "attention.head_count_kv": 1 }, 89856 + 1152, 79, 128],
     ["Hy4.1-flash", "hy_v4_flash", { block_count: 43, nextn_predict_layers: 1, ...mla, "attention.head_count_kv": 1,
-      "attention.indexer.kpool": 4 }, 48384, 42, 2 * 128],
+      "attention.indexer.kpool": 4 }, 48384 + 1152, 43, 2 * 128],
     ["MiniMax-M3.1-Flash", "minimax-m3", { block_count: 60, "attention.head_count_kv": 4, "attention.key_length": 128,
       "attention.value_length": 128 }, 122880, 60, 128 + 128],
     ["an architecture not read yet", "new-arch", { block_count: 10, "attention.head_count_kv": 1, "attention.key_length": 64 }, 2560, 10, 3 * 128],

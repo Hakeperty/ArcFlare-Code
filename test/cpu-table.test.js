@@ -98,11 +98,12 @@ test("on a 24 GB card the table does not count, and the projector does", () => {
   assert.strictEqual(team.helperNeed(m), serve.gpuBytes(m, {}) + 2.5 * GB);
 });
 
-// llama.cpp's own memory-fit figures for this model: 400 MiB for each 16K tokens at f16, 850 MiB for each 64K at q8_0.
-test("Qwen4's index beside the cache is counted", () => {
+// llama.cpp's own memory-fit figures for this model. The cache: 400 MiB for each 16K tokens at f16, 850 MiB for each
+// 64K at q8_0. The draft head's own context beside it: 160 MiB for each 64K, at f16 either way.
+test("Qwen4's index and the draft head's cache are counted", () => {
   const meta = find().meta;
-  assert.strictEqual(gguf.kvBytesPerToken(meta, "f16"), 400 * 1024 ** 2 / 16384);
-  assert.strictEqual(gguf.kvBytesPerToken(meta, "q8_0"), 850 * 1024 ** 2 / 65536);
+  assert.strictEqual(gguf.kvBytesPerToken(meta, "f16"), (400 * 4 + 160) * 1024 ** 2 / 65536);
+  assert.strictEqual(gguf.kvBytesPerToken(meta, "q8_0"), (850 + 160) * 1024 ** 2 / 65536);
 });
 
 test("shared memory, no GPU, an unknown device and other engines count the whole model", () => {

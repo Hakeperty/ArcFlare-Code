@@ -306,8 +306,11 @@ makes max context look impossible when it isn't:
 
 | model | layers | attending | KV/token (f16) | 256K context |
 | --- | --- | --- | --- | --- |
-| Qwen3.8-27B | 65 | 16 | 64 KiB | 17.2 GB |
-| Qwen3.6-35B-A3B | 41 | 10 | 20 KiB | 5.4 GB |
+| Qwen3.8-27B | 65 | 16 | 68 KiB | 18.3 GB |
+| Qwen3.6-35B-A3B | 41 | 10 | 22 KiB | 5.9 GB |
+
+The 65th and 41st layers are the draft head. llama.cpp gives it a cache of its own, at f16, which is in the
+figures above.
 
 MLA models (DeepSeek, GLM-lite) are handled too — there the cache is one
 compressed latent per layer rather than separate K and V.

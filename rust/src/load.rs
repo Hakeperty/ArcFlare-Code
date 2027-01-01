@@ -27,19 +27,25 @@ fn index_values(meta: &Value) -> f64 {
 }
 
 /// Bytes the cache grows by for each token of context, or None when the header does not say enough.
+/// As kvBytesPerToken in lib/gguf.js, which says what each part is.
 fn cache_bytes_per_token(meta: &Value, bits: f64) -> Option<f64> {
     let num = |k: &str| meta[k].as_f64().filter(|&n| n != 0.0);
-    let per_layer: Vec<f64> = meta["kvPerLayer"].as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
-    let real = num("nLayer")? - num("nextnLayers").unwrap_or(0.0);
-    let layers = if !per_layer.is_empty() { per_layer.iter().filter(|&&h| h != 0.0).count() as f64 }
+    let all: Vec<f64> = meta["kvPerLayer"].as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
+    let nextn = num("nextnLayers").unwrap_or(0.0);
+    let real = num("nLayer")? - nextn;
+    let per_layer = &all[..all.len().min(real.max(0.0) as usize)];
+    let layers = if !all.is_empty() { per_layer.iter().filter(|&&h| h != 0.0).count() as f64 }
         else if let Some(every) = num("fullAttnInterval").filter(|&n| n > 1.0) { (real / every).floor() }
         else { real };
     if layers == 0.0 { return None; }
     let bytes = bits / 8.0;
     let index = layers * index_values(meta) * bytes;
-    if let Some(rank) = num("kvLoraRank") { return Some(ui::round(layers * (rank + num("qkRopeHeadDim").unwrap_or(0.0)) * bytes + index)); }
-    let (dim, heads) = (num("headDimK")? + num("headDimV").unwrap_or(0.0), num("kvHeads")?);
-    Some(ui::round(index + if per_layer.is_empty() { layers * heads * dim * bytes } else { per_layer.iter().sum::<f64>() * dim * bytes }))
+    let lora = num("kvLoraRank");
+    let dim = || Some(num("headDimK")? + num("headDimV").unwrap_or(0.0));
+    let each = match lora { Some(rank) => rank + num("qkRopeHeadDim").unwrap_or(0.0), None => num("kvHeads")? * dim()? };
+    let draft = nextn * (each + index_values(meta)) * 2.0; // the draft head's own cache, at f16
+    let values = if lora.is_none() && !all.is_empty() { per_layer.iter().sum::<f64>() * dim()? } else { layers * each };
+    Some(ui::round(values * bytes + index + draft))
 }
 
 /// What of a model has to fit in the memory that is planned against: gpuBytes in lib/serve.js.
