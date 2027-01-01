@@ -91,7 +91,7 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <!-- Real calls (LiveCallService, LiveCall): a call of this app's own, its ringing, the earpiece and loudspeaker, and
-         the screen going off at the ear. No access to the phone's own calls. -->
+         the screen going off at the ear. MANAGE_OWN_CALLS is what Android asks of a phoneCall service. No access to the phone's own calls. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.VIBRATE" />

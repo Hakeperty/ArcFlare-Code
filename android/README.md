@@ -102,7 +102,7 @@ gets its address from Google's push service, and gives both to the computer insi
 
 - **Wake-up.** The computer encrypts who calls and where to connect with that key and sends it through arcflare.net to
   Firebase Cloud Messaging. `CallPush` opens it; anything else is ignored. Google is not contacted before the switch is
-  on, and no other part of Firebase is in the app.
+  on, and only its messaging library, with what that needs, is in the app.
 - **Line.** `CallLine.java` (plain Java, run against the real hub code in `test/callline.test.js`) connects to the computer
   at home (`ws://`, encrypted by the app itself) or through its Cloudflare address, with new keys for each connection.
   The phone rings only after the computer answered there.

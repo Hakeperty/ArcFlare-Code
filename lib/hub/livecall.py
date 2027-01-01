@@ -105,6 +105,7 @@ class Speech:
 
     def say(self, text, out):
         """Calls out(pcm) for each piece while the line is still being made; out returns False to stop."""
+        # No lock: an interrupted line can take seconds to stop, and lines made at the same time come out whole (tried).
         self.tts.generate(text, self.ref, lambda a, _: 1 if out((np.clip(a, -1, 1) * 32767).astype(np.int16).tobytes()) else 0)
 
 
