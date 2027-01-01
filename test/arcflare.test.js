@@ -916,3 +916,29 @@ test("serve --port with a non-port value is refused before anything starts", () 
   }
   fs.rmSync(home, { recursive: true, force: true });
 });
+
+// The sparse-attention index, from the header values each of these files carries (read from Hugging Face).
+test("the index beside the cache is counted as each architecture keeps it", () => {
+  const every = (n, at) => Array.from({ length: n }, (_, i) => (at(i) ? 1 : 0));
+  const mla = { "attention.kv_lora_rank": 512, "rope.dimension_count": 64 };
+  const cases = [
+    // [file, architecture, header, cache bytes a token at f16 before the index, indexed layers, values each]
+    ["Qwen4-35B-A3B", "qwen4exp", { block_count: 41, nextn_predict_layers: 1, full_attention_interval: 4,
+      "attention.head_count_kv": 2, "attention.key_length": 256 }, 20480, 10, 2 * 128],
+    ["GLM-5.3-Flash", "glm5-next", { block_count: 46, nextn_predict_layers: 1, "attention.kv_lora_rank": 512,
+      "rope.dimension_count": 0, "attention.head_count_kv": every(46, (i) => [3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43, 45].includes(i)) }, 12288, 12, 3 * 128],
+    ["NemoChonk-Nano-95B", "nemochonk", { block_count: 40, "attention.key_length": 256,
+      "attention.head_count_kv": every(40, (i) => [3, 7, 12, 17, 22, 27, 32, 36].includes(i)) }, 8192, 8, 128],
+    ["GLM-5.3", "glm-dsa", { block_count: 79, nextn_predict_layers: 1, ...mla, "attention.head_count_kv": 1 }, 89856, 78, 128],
+    ["Hy4.1-flash", "hy_v4_flash", { block_count: 43, nextn_predict_layers: 1, ...mla, "attention.head_count_kv": 1,
+      "attention.indexer.kpool": 4 }, 48384, 42, 2 * 128],
+    ["MiniMax-M3.1-Flash", "minimax-m3", { block_count: 60, "attention.head_count_kv": 4, "attention.key_length": 128,
+      "attention.value_length": 128 }, 122880, 60, 128 + 128],
+    ["an architecture not read yet", "new-arch", { block_count: 10, "attention.head_count_kv": 1, "attention.key_length": 64 }, 2560, 10, 3 * 128],
+  ];
+  for (const [name, arch, header, cache, layers, values] of cases) {
+    const kv = { "general.architecture": arch };
+    for (const [k, v] of Object.entries({ ...header, "attention.indexer.key_length": 128 })) kv[`${arch}.${k}`] = v;
+    assert.strictEqual(gguf.kvBytesPerToken(gguf.summarize(kv), "f16"), cache + layers * values * 2, name);
+  }
+});

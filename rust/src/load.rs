@@ -14,6 +14,18 @@ use std::time::Duration;
 const SMALL_BATCH: u64 = 512;
 const SMALLEST_CONTEXT: u64 = 8192;
 
+/// Values the sparse-attention index keeps for each token and layer: INDEX_ROWS and indexValues in lib/gguf.js.
+fn index_values(meta: &Value) -> f64 {
+    let dim = meta["indexerDim"].as_f64().unwrap_or(0.0);
+    if dim == 0.0 { return 0.0; }
+    dim * match meta["arch"].as_str().unwrap_or("") {
+        "minimax-m3" => return dim + meta["headDimV"].as_f64().unwrap_or(0.0),
+        "qwen4exp" | "hy_v4_flash" => 2.0,
+        "deepseek32" | "deepseek4" | "deepseek41" | "glm-dsa" | "mistral-large4" | "hy_v4" | "dots3note" | "kimi-k31" | "nemochonk" => 1.0,
+        _ => 3.0, // glm5-next, and any architecture not read yet
+    }
+}
+
 /// Bytes the cache grows by for each token of context, or None when the header does not say enough.
 fn cache_bytes_per_token(meta: &Value, bits: f64) -> Option<f64> {
     let num = |k: &str| meta[k].as_f64().filter(|&n| n != 0.0);
@@ -24,7 +36,7 @@ fn cache_bytes_per_token(meta: &Value, bits: f64) -> Option<f64> {
         else { real };
     if layers == 0.0 { return None; }
     let bytes = bits / 8.0;
-    let index = layers * 2.0 * num("indexerDim").unwrap_or(0.0) * bytes;
+    let index = layers * index_values(meta) * bytes;
     if let Some(rank) = num("kvLoraRank") { return Some(ui::round(layers * (rank + num("qkRopeHeadDim").unwrap_or(0.0)) * bytes + index)); }
     let (dim, heads) = (num("headDimK")? + num("headDimV").unwrap_or(0.0), num("kvHeads")?);
     Some(ui::round(index + if per_layer.is_empty() { layers * heads * dim * bytes } else { per_layer.iter().sum::<f64>() * dim * bytes }))
@@ -110,5 +122,18 @@ pub fn load(cfg: &Value, exe: &Path, m: &Model, on: &mut dyn FnMut(Step)) -> Res
         if batch > SMALL_BATCH { batch = SMALL_BATCH; on(Step::SmallerBatch); }
         else if ctx <= SMALLEST_CONTEXT { gpu_layers = "auto"; on(Step::OnCpu); } // llama.cpp then keeps on the card what fits
         else { ctx = (ctx / 2 / 1024 * 1024).max(SMALLEST_CONTEXT); on(Step::LessContext(ctx)); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_index_is_as_wide_as_its_architecture_keeps_it() {
+        let per = |arch: &str| index_values(&json!({ "arch": arch, "indexerDim": 128, "headDimV": 128 }));
+        for (arch, values) in [("qwen4exp", 256.0), ("hy_v4_flash", 256.0), ("glm5-next", 384.0), ("glm-dsa", 128.0), ("nemochonk", 128.0),
+            ("minimax-m3", 256.0), ("not-read-yet", 384.0)] { assert_eq!(per(arch), values, "{arch}"); }
+        assert_eq!(index_values(&json!({ "arch": "qwen4exp" })), 0.0);
     }
 }

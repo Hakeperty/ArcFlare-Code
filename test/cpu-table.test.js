@@ -45,9 +45,9 @@ function write(name, tensors, { kv = {}, cut = 0 } = {}) {
 }
 
 // The sizes of unsloth's Qwen4-35B-A3B UD-IQ4_XS: two parts, the table alone in the second.
-const KV = { "general.architecture": "q", "q.context_length": 1048576, "q.block_count": 41, "q.full_attention_interval": 4,
-  "q.nextn_predict_layers": 1, "q.attention.head_count": 16, "q.attention.head_count_kv": 2, "q.attention.key_length": 256,
-  "q.attention.indexer.key_length": 128 };
+const KV = { "general.architecture": "qwen4exp", "qwen4exp.context_length": 1048576, "qwen4exp.block_count": 41, "qwen4exp.full_attention_interval": 4,
+  "qwen4exp.nextn_predict_layers": 1, "qwen4exp.attention.head_count": 16, "qwen4exp.attention.head_count_kv": 2, "qwen4exp.attention.key_length": 256,
+  "qwen4exp.attention.indexer.key_length": 128 };
 const TABLE_BYTES = 11520258048, REST = 20505275904, PROJECTOR = 899283200;
 write("m/q/Q-35B-IQ4_XS-00001-of-00002.gguf", [["token_embd.weight", 4e8], ["blk.0.weight", REST - 4e8]], { kv: KV });
 write("m/q/Q-35B-IQ4_XS-00002-of-00002.gguf", [[TABLE, TABLE_BYTES]]);
@@ -62,7 +62,7 @@ test("metadata cached before the table was read is read again", () => {
   const key = m.file + ":" + Math.round(m.mtime) + ":" + m.size;
   fs.mkdirSync(process.env.ARCFLARE_HOME, { recursive: true });
   fs.writeFileSync(path.join(process.env.ARCFLARE_HOME, "metadata.json"), JSON.stringify({ [key]: { arch: "stale" } }));
-  assert.strictEqual(find().meta.arch, "q");
+  assert.strictEqual(find().meta.arch, "qwen4exp");
 });
 
 test("the table is measured from the tensor list, in whichever part it is", () => {
