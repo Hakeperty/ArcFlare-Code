@@ -117,11 +117,10 @@ test("shared memory, no GPU, an unknown device and other engines count the whole
 });
 
 test("only a name that is certainly a card has memory of its own", () => {
-  const own = (name) => backend.hasOwnMemory({ devices: [{ name }] });
-  for (const name of ["NVIDIA GeForce RTX 4090", "NVIDIA RTX A6000", "NVIDIA RTX PRO 6000", "Tesla T4", "AMD Radeon RX 7900 XTX (RADV NAVI31)",
-    "AMD Radeon RX 6700M", "AMD Radeon RX 580 Series", "AMD Radeon PRO W7900", "Intel(R) Arc(TM) A770 Graphics", "Intel(R) Arc(TM) B580 Graphics",
-    "Intel Arc Pro B60"]) assert.ok(own(name), name);
-  for (const name of ["AMD Radeon(TM) Graphics", "AMD Radeon 890M (RADV STRIX)", "AMD Radeon RX Vega 11 Graphics", "AMD Radeon 8060S Graphics",
-    "Intel(R) Arc(TM) Graphics", "Intel(R) Arc(TM) 140V GPU", "Intel Arc B390", "Apple M3 Max", "NVIDIA Tegra Orin", "NVIDIA GB10",
-    "llvmpipe (LLVM 20.1.2, 256 bits)", ""]) assert.ok(!own(name), name);
+  const names = require("./gpu-names.json"); // the Rust port is tested with the same list
+  for (const own of [true, false]) {
+    for (const name of names[own ? "card" : "shared"]) {
+      assert.strictEqual(backend.hasOwnMemory({ devices: [{ name }] }), own, name);
+    }
+  }
 });
