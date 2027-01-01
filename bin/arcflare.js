@@ -860,7 +860,7 @@ const HELP_OPTIONS = {
   pull: [["--accept-uncensored", "confirm the notice about an uncensored model without the question"]],
   run: [["--arc <name>", "use an Arc's instructions on this model"], ["--no-arc", "without the Arc that `arcflare arcs use` set"], ["--rc", "connect the chat to your phone"]],
   fit: [["--run", "load each model and time it (minutes)"], ["--quick", "with --run: shorter measurements"], ["--no-probes", "with --run: only speed, no test questions"],
-    ["--json", "the result as JSON"], ["--clear", "forget every measurement"]],
+    ["--json", "the result as JSON (with --run: after the progress lines)"], ["--clear", "forget every measurement"]],
   arcs: [["--json", "the Arcs as JSON"], ["sync", "fetch the Arcs again"], ["rm <name>", "delete one of yours"]],
   abliterate: [["--quant <type>", "the size of the copy, such as Q4_K_M"], ["--accept-uncensored", "confirm the notice without the question"]],
   agent: [["-p <task>", "do one task and exit; everything after -p is the task"], ["--yolo", "run tools without asking"], ["--ask", "ask before tools, also when auto mode is on"],

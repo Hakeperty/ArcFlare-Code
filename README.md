@@ -1135,7 +1135,8 @@ Before a third-party server is added the store shows who makes it and the exact 
 that will run, and asks; in a script, pass `--yes`.
 
 The catalogue ships with ArcFlare (`lib/store`), so the store works offline, and is
-refreshed from arcflare.net when that answers. What comes from the network is held to a
+refreshed from arcflare.net when that answers. A search that finds nothing ends with exit
+code 1. What comes from the network is held to a
 launcher and a package name: an entry that wants a shell is dropped.
 
 ## The shop
@@ -1148,8 +1149,8 @@ or sets it up (`arcflare gen setup`). Hub entries whose command is only a
 placeholder are shown as such and never run.
 
 `arcflare shop best` picks for you: the largest base model of the Arc `arc`, ArcFlare's
-general one, that fits the GPU memory free now, or its smallest when there is no GPU. Every
-one is Apache-2.0 or MIT. `--dry-run` says which without downloading. When none fits, or the
+general one, that fits the GPU memory free now, or its smallest when there is no GPU. It
+names the model's licence. `--dry-run` says which without downloading. When none fits, or the
 download fails, the exit code is 1.
 
 The catalogue comes from arcflare.net/api/hub and is cached for six hours.
