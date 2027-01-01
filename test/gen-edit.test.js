@@ -66,6 +66,8 @@ test("the length is made to fit, whatever the model's sums were", () => {
   assert.ok(Math.abs(secs({}, { length: 90 }) - 32) < 0.01, "never more than the footage");
   const mixed = E.timeline(E.readPlan(answer({ shots: use(1, 2) }), [shots[0], shot(2, 20, 28, { sound: true })], { length: 6 }));
   assert.ok(mixed.every((p) => p.secs > 1.5), "a silent shot is not squeezed away by one with sound");
+  const brief = E.timeline(E.readPlan(answer({ shots: [...use(1, 2, 3).map((x) => ({ ...x, seconds: 8 })), ...use(4).map((x) => ({ ...x, seconds: 2 }))] }), shots, { length: 10 }));
+  assert.ok(brief[3].secs > 1.99, "the longest shots give first, and a short one keeps its time");
   assert.ok(secs({}, { length: 2 }) <= 2.5, "shots are dropped when there is no room for all");
 });
 
