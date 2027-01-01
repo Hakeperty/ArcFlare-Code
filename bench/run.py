@@ -175,6 +175,7 @@ def report(out, total=200):
         if not got and not sp:
             continue
         row = {"quant": q, "done": len(got), "right": sum(r["ok"] for r in got.values()),
+               "answered_on": sorted({r.get("gpu") or "processor" for r in got.values()}),
                "cut_off": sum(r["finish"] == "length" for r in got.values()),
                "by_kind": {k: sum(r["ok"] for t, r in got.items() if t.startswith(k)) for k in ("code", "maths", "tools", "long", "exact")}}
         if sp:
@@ -197,7 +198,8 @@ def report(out, total=200):
         print(f"{r['quant']:9}{r['right']:>5}/{r['done']:<3}{k['code']:>6}{k['maths']:>6}{k['tools']:>6}{k['long']:>6}{k['exact']:>6}"
               f"{r.get('lost', '-'):>6}{r.get('won', '-'):>5}  {verdict:16}{num(s.get('write')):>8}{num(s.get('read')):>8}{num(r.get('memory_gb')):>8}")
     gpus = sorted({r["gpu"] for r in table if r.get("gpu")})
-    print(f"Speeds are tokens per second on: {', '.join(gpus) or 'not measured yet'}. Memory is in GB.\n", flush=True)
+    print(f"Speeds are tokens per second on: {', '.join(gpus) or 'not measured yet'}. Memory is in GB.")
+    print(f"Tasks were answered on: {', '.join(sorted({m for r in table for m in r['answered_on']})) or 'nothing yet'}.\n", flush=True)
     return table
 
 
@@ -286,7 +288,7 @@ def one_quant(a, eng, gpu, quant, file, todo_all, deadline):
         say(quant, "downloading", file)
         fetch(f"https://huggingface.co/{REPO}/resolve/main/{file}", model)
     digest = sp["sha256"] if sp else sha256(model)
-    stamp = {"version": tasks.VERSION, "engine": ENGINE}
+    stamp = {"version": tasks.VERSION, "engine": ENGINE, "gpu": smi("name", gpu) if gpu is not None else None}
     before = float(smi("memory.used", gpu)) if gpu is not None else 0
     if need_speed:
         say(quant, "measuring speed")
@@ -295,11 +297,12 @@ def one_quant(a, eng, gpu, quant, file, todo_all, deadline):
     try:
         if need_speed:
             # Loaded with all slots, a little more than one chat with a 32K context needs.
-            append(path, {**stamp, "speed": rate, "gpu": smi("name", gpu), "driver": smi("driver_version", gpu), "sha256": digest,
+            append(path, {**stamp, "speed": rate, "driver": smi("driver_version", gpu), "sha256": digest,
                           "file_gb": round(os.path.getsize(model) / 1e9, 2),
                           "memory_gb": round((float(smi("memory.used", gpu)) - before) * 1048576 / 1e9, 2), "at": int(time.time())})
             say(quant, f"writes {rate['write']} and reads {rate['read']} tokens per second")
-        say(quant, f"{len(todo)} tasks to go")
+        if todo:
+            say(quant, f"{len(todo)} tasks to go")
         count, t0 = [0], time.time()
 
         def work(t):
@@ -338,6 +341,7 @@ def main():
     p.add_argument("--hours", type=float, default=8.5, help="stop cleanly after this long")
     p.add_argument("--quant", help="only this one")
     p.add_argument("--limit", type=int, help="only this many tasks, spread over all kinds (a trial)")
+    p.add_argument("--speed", action="store_true", help="only speed and memory, no tasks")
     p.add_argument("--part", default="1/1", help="only this part of the tasks: 1/2 and 2/2 can run on two machines")
     p.add_argument("--cpu", action="store_true", help="no graphics card: no speed is measured")
     p.add_argument("--engine-dir", help="a folder with llama-server and llama-bench")
@@ -358,7 +362,7 @@ def main():
         gpus = list(range(len(subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True).stdout.strip().splitlines())))
     say("graphics cards:", ", ".join(smi("name", g) for g in gpus) if gpus != [None] else "none, capability only")
     eng = a.engine_dir or engine(a.work, not a.cpu)
-    todo = tasks.build()
+    todo = [] if a.speed else tasks.build()
     if a.limit:
         todo = todo[::max(1, len(todo) // a.limit)][:a.limit]
     part, parts = map(int, a.part.split("/"))
