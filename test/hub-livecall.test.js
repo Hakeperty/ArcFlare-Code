@@ -174,6 +174,10 @@ c.ask = lambda found=None: iter([found]) if found else iter(["[sea", "rch: weath
 assert "".join(c.think()) == "One moment, I'll look that up.\\nSunny."
 c.ask = lambda found=None: iter(["Bye. ", "[hang", " up]"])
 assert "".join(c.think()) == "Bye. [hang up]"
+c.ask = lambda found=None: iter(["Hm. [search: weather Praia] x"])
+assert "".join(c.think()) == "Hm. \\nHm. \\nHm.  I could not find it."      # two searches at most, and no command read out loud
+c.ask = lambda found=None: iter(["[search: weather"])
+assert "".join(c.think()) == ""
 `, path.join(__dirname, "..", "lib", "hub")], { encoding: "utf8" });
   assert.strictEqual(r.status, 0, r.stderr);
 });

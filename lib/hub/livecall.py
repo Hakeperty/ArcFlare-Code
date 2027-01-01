@@ -317,23 +317,32 @@ class Call:
                         yield t
 
     def think(self):
-        """The model's answer, with a web search in between when it asks for one."""
-        buf = ""
-        for p in self.ask():
-            buf += p
-            if "[" not in buf:
+        """The model's answer, with at most two searches in between when it asks for them."""
+        found, said = None, False
+        for more in (True, True, False):
+            buf, words = "", None
+            for p in self.ask(found=found):
+                buf += p
+                if "[" in buf:
+                    if "]" not in buf:
+                        continue
+                    m = re.search(r"\[search:?\s*([^\]]+)\]", buf, re.I)
+                    if m:       # never read out loud
+                        words, buf = m[1].strip()[:200], buf[:m.start()]
+                        break
+                said = said or bool(buf.strip())
                 yield buf
                 buf = ""
-            elif "]" in buf:
-                m = re.search(r"\[search:?\s*([^\]]+)\]", buf, re.I)
-                if not m:
-                    yield buf
-                    buf = ""
-                    continue
-                yield "One moment, I'll look that up.\n"
-                yield from self.ask(found=self.look_up(m[1].strip()[:200]))
+            said = said or bool(buf.strip())
+            yield re.sub(r"\[search[^\]]*$", "", buf, flags=re.I)     # one that was cut off
+            if not words:
                 return
-        yield buf
+            if not more:
+                yield " I could not find it."
+                return
+            yield "\n" if said else "One moment, I'll look that up.\n"     # the line end has it said before the search
+            said = True
+            found = self.look_up(words)
 
     def look_up(self, words):
         self.wire.send("q", words)
