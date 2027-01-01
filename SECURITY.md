@@ -100,6 +100,19 @@ What it does not do:
   holds it there is Docker and the Linux kernel.
 - Results are made by a model that may have read hostile pages. Look at a script before you run it on your computer.
 
+## Questions from GitHub
+
+`arcflare github` (`lib/github.js`) asks GitHub for new comments. Nothing connects in, and no self-hosted runner is
+installed: GitHub [advises against those](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners)
+on public repositories, where a pull request from a stranger could run code on your computer.
+
+- Only comments by the account of the token are answered, compared by its number and not its name. Whoever can write
+  comments as you, such as an app you gave access, can ask too.
+- A pull request can hold text that steers the model. The model has no tools, so the worst it can do is a wrong answer
+  posted under your name. In an answer, `@name` is broken up so that it mentions nobody and starts no bot, pictures are
+  not loaded, a link shows where it goes, and the first line is always ours, so an answer is never a command to another bot.
+- Errors are shown in the terminal and not posted, because they can hold paths of your computer.
+
 ## Recommendations
 
 - Run auto mode only on code you trust. On anything else, approve each tool.

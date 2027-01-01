@@ -116,6 +116,7 @@ arcflare doctor
 | `arcflare agent [model]` | Coding agent: tools, MCP, skills |
 | `arcflare agent --continue` / `--resume [id]` | Pick up the latest saved session, or choose one |
 | `arcflare sandbox [model] -p "task"` | A model with a browser and a shell in a closed container (needs Docker) |
+| `arcflare github [model] --repo owner/name` | Answer your comments on GitHub that start with `/arc`, also from your phone |
 | `arcflare mcp` | Run the machine server on stdio (for any MCP client) |
 | `arcflare mcp --install` | Register it in `~/.arcflare/mcp.json` |
 | `arcflare use <harness> [model]` | Configure and launch a harness |
@@ -780,6 +781,32 @@ It needs [Docker](https://docs.docker.com/get-started/get-docker/) on Windows, m
 container from Docker Hub and Debian. Websites work over HTTP/1.1 only, so a page that needs WebSockets may not. It works with pages as text: it does not see pictures or control a desktop yet.
 What it protects against, and what not, is in [SECURITY.md](SECURITY.md).
 
+## Questions from GitHub
+
+```
+arcflare github qwen --repo you/project,you/other
+```
+
+While this runs, write a comment on a pull request or an issue, in the GitHub app on your phone or anywhere else:
+
+```
+/arc how do I solve this merge conflict?
+```
+
+The model on your computer reads the pull request and answers in a new comment, under your name. It gets the description
+and the changes, and with a merge conflict also what the other branch changed in the same files. On an issue it gets the
+issue and its first 100 comments. `/arc` alone asks for a review.
+
+- **Only you can ask.** It answers the account that the GitHub CLI is signed in with (`gh auth login`), or that `GH_TOKEN`
+  belongs to. A fine-grained token needs "Issues" and "Pull requests", read and write, on those repositories.
+- **It can only answer.** The model has no tools here. It does not fetch or run the code, push or merge. You solve the
+  conflict yourself.
+- **Anyone who can see the repository can read the answers.** ArcFlare says at the start which ones are public.
+
+It looks for new comments every 20 seconds, and only sees those written while it runs. Comments on a line of code are not
+seen. At most 60,000 characters are read, less with a small context, and the answer says when something was left out. The
+model stays loaded after an answer; `arcflare stop` frees the memory.
+
 ## The machine server
 
 `arcflare mcp` is an MCP server for the computer it runs on: it opens things,
@@ -1414,6 +1441,7 @@ lib/mcp/          the machine server: transport, processes, projects, probes,
                   desktop control, Blender
 lib/gen/          3D generation: model registry, setup, the Python worker
 lib/rc.js         remote control: key, relay session, the two-source prompt
+lib/github.js     arcflare github: questions in GitHub comments
 lib/update.js     update checks and installs, online and offline
 lib/report.js     arcflare report: validate and send to arcflare.net
 lib/harness-update.js  arcflare harness update: plan and run each updater

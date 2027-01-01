@@ -468,6 +468,21 @@ function chatMarkdown(history, name) {
     .map((m) => `## ${m.role === "user" ? "You" : name}\n\n${m.content.trim()}\n`).join("\n");
 }
 
+/** Have `m` loaded, without the spinners. `ctx` is missing when the model was loaded already. Throws when it cannot be. */
+async function loadQuietly(cfg, m, note) {
+  const port = cfg.port || DEFAULT_PORT;
+  // A model the running server already has is used as it is: a script asking ten questions loads it once.
+  const id = !usesLmStudio(cfg) && (await engine.status(port)).running ? await engine.servedIdForFile(port, m.file) : null;
+  if (id) return { port, id };
+  note(`loading ${displayName(m)}`);
+  const { best } = contextChoices(m, await planningBudget(cfg));
+  const r = await serve.prepareModel(cfg, m, best.ctx, best.cacheType).catch((e) => ({ failed: true, error: e.message, log: e.log, code: e.code }));
+  if (r.code === "NO_ENGINE") throw new Error("llama.cpp isn't installed: run arcflare engine install");
+  if (r.log) process.stderr.write(r.log + "\n");
+  if (r.failed) throw new Error(`could not load ${displayName(m)}: ${r.error}`);
+  return { port: r.port, id: r.servedId, ctx: r.ctx };
+}
+
 /**
  * `arcflare run <model> "question"`: one answer, then exit. Text piped in is read as part of the question.
  * Only the answer goes to stdout, so it can be piped on or saved.
@@ -482,18 +497,8 @@ async function askOnce(cfg, m, question, { system, sampling }) {
     clearTimeout(waiting);
   }
   const text = piped.trim() ? `${question}\n\n${piped.trim()}` : question;
-  let port = cfg.port || DEFAULT_PORT, ctx;
-  // A model the running server already has is used as it is: a script asking ten questions loads it once.
-  let id = !usesLmStudio(cfg) && (await engine.status(port)).running ? await engine.servedIdForFile(port, m.file) : null;
-  if (!id) {
-    note(`loading ${displayName(m)}`);
-    const { best } = contextChoices(m, await planningBudget(cfg));
-    const r = await serve.prepareModel(cfg, m, best.ctx, best.cacheType).catch((e) => ({ failed: true, error: e.message, log: e.log, code: e.code }));
-    if (r.code === "NO_ENGINE") die("llama.cpp isn't installed: run arcflare engine install");
-    if (r.log) process.stderr.write(r.log + "\n");
-    if (r.failed) die(`could not load ${displayName(m)}: ${r.error}`);
-    ({ port, servedId: id, ctx } = r);
-  }
+  let port, id, ctx;
+  try { ({ port, id, ctx } = await loadQuietly(cfg, m, note)); } catch (e) { die(e.message); }
   if (!ctx && require("../lib/arcproof").active()) ctx = await engine.servedContext(port, id);
   const first = system(ctx, text);
   const messages = [...(first ? [{ role: "system", content: first }] : []), { role: "user", content: text }];
@@ -781,6 +786,7 @@ const HELP_GROUPS = [
     ["arcflare agent", "[model]", "coding agent: tools, MCP, skills"],
     ["arcflare agent", "--resume", "pick up a saved session (--continue: the latest)"],
     ["arcflare sandbox", "[model] -p \"task\"", "a model with a browser and a shell in a closed container; needs Docker"],
+    ["arcflare github", "[model] --repo <owner/name>", "answer your GitHub comments that start with /arc, also from your phone"],
     ["arcflare skills", "[on|off <name>]", "list agent skills, or switch one on or off"],
     ["arcflare use", "<harness> [m]", "configure + launch (--no-launch, --yolo, --ask)"],
     ["arcflare harness update", "[id]", "update Codex, OpenCode, Hermes, DeepSeek agents, Claude Code"],
@@ -2953,6 +2959,37 @@ async function main() {
         sampling: (models.loadMeta(sel.model) || {}).sampling || {},
       }).catch((e) => die(e.message));
       if (!r.ok) process.exitCode = 1;
+      return;
+    }
+
+    // Questions in GitHub comments, answered by the model here (lib/github.js).
+    case "github": {
+      const github = require("../lib/github");
+      const at = argv.indexOf("--repo");
+      const repos = at > 0 ? (argv.splice(at, 2)[1] || "").split(",").map((x) => x.trim()).filter(Boolean) : [];
+      if (!repos.length || !repos.every((r) => /^[\w-]+\/[\w.-]+$/.test(r))) die("say which repositories: arcflare github [model] --repo owner/name,owner/other");
+      const sel = pickModel(models.discover({ meta: true }), argv, cfg.lastModel);
+      if (sel.error) die(sel.error);
+      if (!sel.model) die("no models found");
+      const token = github.findToken();
+      if (!token) die("not signed in to GitHub: run gh auth login, or set GH_TOKEN");
+      const api = github.client(token);
+      const conn = await github.connect(api, repos).catch((e) => die(e.message));
+      const log = (t) => console.log(`  ${c.dim(new Date().toLocaleTimeString())} ${t.replace(/[\x00-\x1f\x7f-\x9f]/g, " ")}`);
+      console.log(`  ${c.green(ui.sym.ok)} waiting for comments by ${c.accent(conn.me.login)} that start with ${c.accent("/arc")} on ${repos.join(", ")}`);
+      console.log(`  ${c.dim(`${displayName(sel.model)} loads at the first question. It can only answer, not change anything. Ctrl-C stops.`)}`);
+      if (conn.open.length) console.log(`  ${c.accent(ui.sym.warn)} anyone can read the answers on ${conn.open.join(", ")}`);
+      await github.watch({
+        ...conn, api, repos, log, model: displayName(sel.model),
+        ask: async ({ system, build }) => {
+          const { port, id, ctx } = await loadQuietly(cfg, sel.model, log);
+          const nCtx = ctx || await engine.servedContext(port, id) || 4096;
+          // A third of the context is for the answer and its thinking. Code is about 2.5 characters a token.
+          const room = Math.min(github.MAX_TEXT, Math.floor((nCtx * 2 / 3 - 600) * 2.5));
+          const messages = [{ role: "system", content: system }, { role: "user", content: await build(room) }];
+          return chatOnce(port, id, messages, () => {}, { max_tokens: Math.floor(nCtx / 3) }, { signal: AbortSignal.timeout(20 * 60000) });
+        },
+      });
       return;
     }
 
