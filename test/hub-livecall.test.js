@@ -63,6 +63,22 @@ test("a call: the wake-up rings the phone, it answers, sound goes both ways, and
   assert.deepStrictEqual(new CallBox({ dir: path.join(d, "calls") }).history().map((h) => [h.id, h.status, h.from]), [[id, "ended", "Qwen"]], "it is in the list of calls");
 });
 
+test("a stranger's first bytes in the same packet as the request close that connection, not the hub", async (t) => {
+  const { phone, base, ring } = await setup(t);
+  const { push } = await ring();
+  const s = require("net").connect(new URL(base).port, "127.0.0.1");
+  const gone = new Promise((r) => s.on("close", r));
+  s.on("error", () => {}).resume();
+  s.write(Buffer.concat([Buffer.from(`GET ${new URL(push.urls[0]).pathname} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: eA==\r\n\r\n`),
+    Buffer.from([0x82, 0x83, 0, 0, 0, 0, 1, 2, 3])]));   // three bytes, where a phone sends sixteen
+  await gone;
+  const c = connect(push.urls[0], phone.key);
+  await c.open;
+  c.say("ringing");
+  while (!c.got.length) await later(10);
+  assert.deepStrictEqual(c.got[0], { t: "ok", answered: false }, "the phone still gets in");
+});
+
 test("only a phone with the key gets in: another key, a replayed connection, a wrong call id and plain requests do not", async (t) => {
   const { phone, live, base, ring } = await setup(t);
   const { push } = await ring();
