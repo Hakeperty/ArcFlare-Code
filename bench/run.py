@@ -221,7 +221,7 @@ def speed(eng, model, gpu):
     return out
 
 
-def post(port, body, timeout=1800):
+def post(port, body, timeout=7200):  # a processor without a graphics card can need 40 minutes for a long answer
     req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", json.dumps(body).encode(),
                                  {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -338,6 +338,7 @@ def main():
     p.add_argument("--hours", type=float, default=8.5, help="stop cleanly after this long")
     p.add_argument("--quant", help="only this one")
     p.add_argument("--limit", type=int, help="only this many tasks, spread over all kinds (a trial)")
+    p.add_argument("--part", default="1/1", help="only this part of the tasks: 1/2 and 2/2 can run on two machines")
     p.add_argument("--cpu", action="store_true", help="no graphics card: no speed is measured")
     p.add_argument("--engine-dir", help="a folder with llama-server and llama-bench")
     p.add_argument("--model", help="a file that is already here (with --quant)")
@@ -360,6 +361,8 @@ def main():
     todo = tasks.build()
     if a.limit:
         todo = todo[::max(1, len(todo) // a.limit)][:a.limit]
+    part, parts = map(int, a.part.split("/"))
+    todo = todo[part - 1::parts]
     deadline = time.time() + a.hours * 3600
     queue = [q for q in QUANTS if not a.quant or q[0] == a.quant]
     errors = []
