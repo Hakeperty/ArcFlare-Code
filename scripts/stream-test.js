@@ -9,12 +9,15 @@ const models = require("../lib/models");
 const engine = require("../lib/engine");
 const fit = require("../lib/fit");
 
+let stopped = false; // the server that was running: not for a mistyped name
+
 async function main() {
   const name = process.argv[2];
   const model = name && models.resolve(models.discover({ meta: true }), name);
   if (!model) throw new Error(name ? `no model here matches ${name} (see: arcflare ls)` : "usage: node scripts/stream-test.js <model>");
   const cfg = { ...serve.loadConfig(), stream: "on" };
   if (serve.engineKind(cfg) !== "llamacpp") throw new Error("this only works with llama.cpp as the engine");
+  stopped = true;
   await serve.planningBudget(cfg); // stops the server, so that its memory counts as free
   const can = serve.streaming(cfg, model);
   if (can === "old") throw new Error("this llama.cpp is too old to stream: arcflare engine install");
@@ -39,4 +42,4 @@ async function main() {
   if (rate.on && rate.off) console.log(`\nAnswers with streaming are ${(rate.on / rate.off).toFixed(2)} times as fast as without.`);
 }
 
-main().catch((e) => { console.error(e.message); process.exitCode = 1; }).finally(() => engine.stop());
+main().catch((e) => { console.error(e.message); process.exitCode = 1; }).finally(() => { if (stopped) engine.stop(); });
