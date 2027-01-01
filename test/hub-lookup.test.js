@@ -10,7 +10,7 @@ const web = (asked) => async (url) => {
   const json = async () => url.includes("met.no")
     ? { properties: { timeseries: [step("2027-01-01T20:00:00Z", 23, "fair_night"), step("2027-01-01T23:00:00Z", 21, "cloudy"), step("2027-01-02T12:00:00Z", 26, "fair_day")] } }
     : url.includes("coordinates") ? { query: { pages: [{ index: 2, title: "Praia", coordinates: [{ lat: 14.9177, lon: -23.5092 }] }, { index: 1, title: "A song" }] } }
-      : url.includes("action=parse") ? { parse: { text: "<div>January 1 <b>edit history watch</b><ul><li>Something  happened.</li></ul></div>" } }
+      : url.includes("action=parse") ? { parse: { text: "<div>January 1 <ul><li>edit</li><li>history</li><li>watch</li></ul><ul><li>Something  happened.</li></ul></div>" } }
         : { query: { pages: [{ index: 1, title: "Formula One", extract: "Something  happened." }] } };
   return { ok: true, json };
 };
@@ -29,7 +29,7 @@ test("other words: the web search first, then Wikipedia, and a plain sentence wh
   assert.match(await lookUp("formula one winner", { search: async () => [{ title: "Race", snippet: "Won by A." }], fetchImpl: captcha }), /Race: Won by A\./);
   assert.match(await lookUp("formula one winner", { search: captcha, fetchImpl: web([]) }), /can be behind the news[\s\S]*Formula One: Something happened\./);
   const asked = [];
-  assert.match(await lookUp("news today", { search: captcha, fetchImpl: web(asked), now: Date.UTC(2027, 0, 1, 20) }), /2027 January 1: [^a-z]*Something happened/);
+  assert.match(await lookUp("news today", { search: captcha, fetchImpl: web(asked), now: Date.UTC(2027, 0, 1, 20) }), /2027 January 1: -? ?Something happened/);
   assert.match(asked.join(), /2027 January 1[\s\S]*2026 December 31/);
   const t = await lookUp("news", { search: captcha, fetchImpl: captcha });
   assert.match(t, /not available right now/);
