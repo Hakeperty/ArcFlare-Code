@@ -85,6 +85,14 @@ test("silent pauses are taken out of speech, and the rest stays in order", () =>
   assert.deepStrictEqual(t.map((p) => [+p.from.toFixed(2), +p.secs.toFixed(2), p.join]), [[0, 3.15, "dissolve"], [4.85, 5.15, "cut"]]);
 });
 
+test("captions wait until the title is gone", () => {
+  const piece = (at, secs, caption) => ({ at, secs, caption, item: {} });
+  const on = (title) => E.textFilters([piece(0, 2, "one"), piece(2, 2, "two"), piece(4, 2, "three")], { style: "punchy", title }, { work: dir, width: 1080, height: 1920 })
+    .map((f) => /between\(t,([\d.]+),([\d.]+)/.exec(f).slice(1).map(Number));
+  assert.deepStrictEqual(on("Hello"), [[0.2, 3], [3, 3.98], [4, 5.98]]);
+  assert.deepStrictEqual(on(""), [[0, 1.98], [2, 3.98], [4, 5.98]]);
+});
+
 const none = spawnSync("ffmpeg", ["-version"]).status !== 0 && "no ffmpeg on this machine";
 const ff = (...args) => assert.strictEqual(spawnSync("ffmpeg", ["-v", "error", "-y", ...args]).status, 0);
 const seconds = (file, stream) => Number(spawnSync("ffprobe", ["-v", "error", "-select_streams", stream, "-show_entries", "stream=duration", "-of", "csv=p=0", file]).stdout);
