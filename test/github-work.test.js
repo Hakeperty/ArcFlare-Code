@@ -194,11 +194,58 @@ test("github work: a model that only reads is told to begin, until it has change
     async send() {
       for (let i = 1; i <= 75; i++) {
         if (i === 60) changed = " M a.js\n";
-        if (/no file is changed yet/.test(await this.o.tools.call("read_file", { path: "a.js" }))) told.push(i);
+        const out = await this.o.tools.call("read_file", { path: "a.js" });
+        if (/no file is changed yet/.test(out)) told.push(i);
+        if (/owner says to you now: be quick/.test(out)) told.push("owner");
       }
       return { ok: true, content: "done" };
     }
   }
-  await gw.work({ ready: { sites: [] }, load: async () => ({ port: 1, id: "m", ctx: 9000 }), tarball: Buffer.from(""), build: async () => "", log() {}, sandbox, Agent });
-  assert.deepEqual(told, [25, 50]);
+  await gw.work({ ready: { sites: [] }, load: async () => ({ port: 1, id: "m", ctx: 9000 }), tarball: Buffer.from(""), build: async () => "", log() {}, sandbox, Agent, steer: { said: ["be quick"] } });
+  assert.deepEqual(told, ["owner", 25, 50]);
+});
+
+test("steer: the owner can tell a running task something and stop it; a stranger cannot", async () => {
+  const at = "2027-01-01T10:30:00Z";
+  const h = hub({ comments: [comment("/arc do paint the door", 7)] });
+  const own = (id, body, user = ME) => ({ ...comment(body, 9), id, user, created_at: at, updated_at: at });
+  let now = [comment("/arc do paint the door", 7)];
+  const api = async (url, body, o) => (!body && url.startsWith("/repos/o/r/issues/comments?") ? { data: now } : h.api(url, body, o));
+  const seen = new Set(), logs = [];
+  let steered;
+  const opts = { ...setup(h, async ({ steer }) => {
+    steered = steer;
+    let stopped = 0;
+    steer.stop = () => { stopped++; };
+    now = [own(20, "/arc tell make it green"), own(21, "/arc tell hack", { id: 5, login: "x" }), own(22, "/arc what is this?"), own(23, "/arc stop")];
+    await github.hearOwner({ api, me: ME, repos: ["o/r"], seen, log: (t) => logs.push(t) }, steer, "2027-01-01T10:00:00Z");
+    assert.equal(stopped, 1);
+    return { text: "", notes: ["you stopped it"], left: [], files: [] };
+  }), api, seen };
+  await github.round(opts);
+  assert.deepEqual([steered.said, steered.stopped], [["make it green"], true]);
+  assert.ok(!seen.has(22), "a question waits");
+  const before = h.sent.length;
+  await github.round(opts);
+  assert.match(h.sent.slice(before).map((s) => s.body.body).join(), /words/);
+  assert.equal(h.sent.length, before + 1, "stop and tell are not done again");
+});
+
+test("steer: a pause keeps what is asked meanwhile, and only the owner ends it", async () => {
+  const t = (n) => `2027-01-01T10:0${n}:00Z`;
+  const say = (n, body, user = ME) => ({ ...comment(body, 7), id: n, user, created_at: t(n), updated_at: t(n) });
+  const list = [say(1, "/arc pause")];
+  let works = 0;
+  const h = hub({ comments: list });
+  const opts = setup(h, async () => { works++; return { text: "", notes: [], left: [], files: [] }; });
+  await github.round(opts);
+  list.push(say(2, "/arc do paint"), say(3, "/arc resume", { id: 5, login: "x" }));
+  await github.round(opts);
+  assert.equal(works, 0);
+  list.push(say(4, "/arc resume"));
+  await github.round(opts);
+  assert.equal(works, 1);
+  const said = h.sent.map((s) => s.body.body);
+  assert.match(said[0], /^Paused/);
+  assert.equal(said[1], "Going on.");
 });

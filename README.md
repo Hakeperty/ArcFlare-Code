@@ -871,6 +871,16 @@ request from that one's branch, for work that somebody left half done.
 While it works, one comment on the issue or pull request shows how long it has been busy, how many steps it took and the last one,
 updated every 30 seconds. So you can follow it from your phone. It names files, programs and sites, never a whole command or the model's text.
 
+You can also steer it with a comment on any issue or pull request in a repository that it watches:
+
+| Comment | What happens |
+|---|---|
+| `/arc tell use the small icon` | The model reads it at its next step, within about half a minute |
+| `/arc stop` | The task ends. What it changed so far becomes a draft |
+| `/arc pause`, `/arc resume` | Nothing new begins until you resume. A running task goes on, so stop that first if you want |
+
+A question waits until the task is done, because one model does one thing at a time. A pause ends when `arcflare github` is started again.
+
 **Standby** is for work that somebody else normally does, such as a cloud model that can run out of credits. Write an issue
 that begins with one of these lines, and the task below it:
 
