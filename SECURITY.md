@@ -128,13 +128,18 @@ account wrote them. Somebody with write access can edit your issue, and then wha
   under another name is not noticed. Websites are closed unless you name them with `--allow`.
 - On your computer the changed files are only read, after the container is gone. Links are not followed, and git is not run on
   the folder, because git settings that a model wrote could start a program.
-- Your token only makes a new branch, a draft pull request and a comment. No branch that exists is changed.
+- Your token only makes a new branch, a draft pull request and a comment. Without `--merge`, no branch that exists is changed.
 - Changes to hidden files and folders are refused, except `.gitignore`: workflows, and settings such as `.claude`, `.husky` and
   `.npmrc`, can start programs. **But a workflow or a hosting service that runs on every branch runs the model's code**,
   with whatever secrets that run has. Text by strangers in the issue can steer that code. Before you write `/arc do` on
   something a stranger wrote, read it, and keep secrets out of runs on branches that are not merged.
   For a standby issue the model only gets your own text and comments.
 - Read a pull request by a model as you would one by a stranger.
+
+With `--merge` (`lib/github-merge.js`) nobody reads it. Code decides, not the model: your own issue, passed checks, no deleted files or
+weakened tests, and no files about releases, licences, rules, signing in, updates or the sandbox. That does not stop everything. A page that the model
+reads, on a site you opened with `--allow`, can steer what it writes, and checks only find what they look for. So with
+`--allow`, and for every `/arc every` issue, the issue must name the files that may change. If your main branch goes live by itself, so does a mistake.
 
 ## Recommendations
 

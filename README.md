@@ -116,7 +116,7 @@ arcflare doctor
 | `arcflare agent [model]` | Coding agent: tools, MCP, skills |
 | `arcflare agent --continue` / `--resume [id]` | Pick up the latest saved session, or choose one |
 | `arcflare sandbox [model] -p "task"` | A model with a browser and a shell in a closed container (needs Docker, or bubblewrap on Linux) |
-| `arcflare github [model] --repo owner/name` | Answer your comments on GitHub that start with `/arc`, also from your phone. `--reviewer <account>` adds a reviewer you can pick, `--work` lets `/arc do` open draft pull requests |
+| `arcflare github [model] --repo owner/name` | Answer your comments on GitHub that start with `/arc`, also from your phone. `--reviewer <account>` adds a reviewer you can pick, `--work` lets `/arc do` open draft pull requests, `--merge` merges them when the checks pass |
 | `arcflare mcp` | Run the machine server on stdio (for any MCP client) |
 | `arcflare mcp --install` | Register it in `~/.arcflare/mcp.json` |
 | `arcflare use <harness> [model]` | Configure and launch a harness |
@@ -843,7 +843,7 @@ arcflare github qwen --repo you/project --reviewer your-bot --work
 
 With `--work`, a comment such as `/arc do fix the typo on the start page` makes the model do it. It works on a copy of the
 repository in the [sandbox](#the-sandbox), so this needs Docker, or bubblewrap on Linux. The result is a **draft pull request** on a new branch.
-It never merges, and it never changes a branch that exists. On an issue it starts from the main branch, and on a pull
+It never changes a branch that exists, and it only merges with [`--merge`](#let-it-merge). On an issue it starts from the main branch, and on a pull
 request from that one's branch, for work that somebody left half done.
 
 **Standby** is for work that somebody else normally does, such as a cloud model that can run out of credits. Write an issue
@@ -868,6 +868,26 @@ Comments by others on such an issue count as activity, but the model does not ge
 - A task ends after an hour or 150 steps. Meanwhile nothing else is answered. More than 200 changed files are not sent.
 - Other programs of yours, such as GitHub Actions or a preview of your site, may run the code of the new branch.
   [SECURITY.md](SECURITY.md#questions-from-github) says what that means.
+
+### Let it merge
+
+```
+arcflare github qwen --repo you/project --reviewer your-bot --work --merge
+```
+
+With `--merge`, a pull request that the model made is merged without you when GitHub's checks pass. So it is as safe as your
+checks are: start with a project that has good tests. It stays open, with a comment that says why, when
+
+- a check failed, none ran, or there are conflicts;
+- it deletes or renames a file, or takes lines out of a test;
+- it changes `package.json` (so a release stays yours), lock and build files, `AGENTS.md`, `CLAUDE.md`, `rules/`, `scripts/`, or a file whose name has to do
+  with licences, secrets, signing in, installing or updating;
+- the issue has a line such as `Only: lib/posts.ts, docs/` and it changes something else. An `/arc every` issue needs that line,
+  and so does every issue when you use `--allow`.
+
+It stays a draft when somebody else wrote the issue, when the task is on a pull request, or when the model stopped early or something was left out.
+Comments by others are not given to the model. It does not read which checks your branch protection asks for; GitHub refuses the merge when one is missing. To stop a merge, close the pull request, push to it or make it a draft. Ctrl-C stops them all: what
+was open then is left to you, also after a new start. `is:pr is:merged head:arc/` in GitHub's search lists what was merged.
 
 ## The machine server
 
@@ -1506,6 +1526,7 @@ lib/gen/          3D generation: model registry, setup, the Python worker
 lib/rc.js         remote control: key, relay session, the two-source prompt
 lib/github.js     arcflare github: questions in GitHub comments
 lib/github-work.js  its --work: a task done in the sandbox, sent as a draft pull request
+lib/github-merge.js its --merge: what has to hold before such a pull request is merged
 lib/update.js     update checks and installs, online and offline
 lib/report.js     arcflare report: validate and send to arcflare.net
 lib/harness-update.js  arcflare harness update: plan and run each updater
