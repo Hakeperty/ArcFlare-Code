@@ -44,9 +44,10 @@ test("a site is a public name, never an address or something local", () => {
 async function wayOut(policy) {
   const up = new PassThrough(), down = new PassThrough();
   new Mux({ input: up, output: down, onOpen: (t, s) => policy.connect(t, s) });
-  const relay = createRelay(new Mux({ input: down, output: up }));
+  const inside = new Mux({ input: down, output: up });
+  const relay = createRelay(inside);
   const port = await listen(relay);
-  return { port, close: () => { relay.closeAllConnections(); relay.close(); } };
+  return { port, inside, close: () => { relay.closeAllConnections(); relay.close(); } };
 }
 const fetchVia = (port, url, body) => new Promise((resolve, reject) => {
   const req = http.request({ host: "127.0.0.1", port, path: url, method: body ? "POST" : "GET", headers: { Host: new URL(url).host } }, (res) => {
@@ -74,7 +75,33 @@ test("only allowed sites are dialled, and what is refused is remembered", async 
     assert.match(no.body.toString(), /allow_site/);
     assert.equal((await fetchVia(out.port, "http://example.com:8080/")).status, 403);
     assert.deepEqual(policy.takeRefused(), ["other.com"]);
-    assert.deepEqual(dialled, ["93.184.216.34:80", "93.184.216.34:80"]);
+    assert.deepEqual([...new Set(dialled)], ["93.184.216.34:80"]);
+  } finally { out.close(); site.closeAllConnections(); site.close(); }
+});
+
+test("a request goes out under the allowed site's own name, whatever the sandbox writes", async () => {
+  const seen = [];
+  const site = http.createServer((req, res) => { seen.push([req.headers.host, req.url, req.headers.upgrade]); res.end("hi"); });
+  const sitePort = await listen(site);
+  const policy = new Policy({ allow: ["example.com"], lookup: PUBLIC, dial: () => net.connect(sitePort, "127.0.0.1") });
+  const out = await wayOut(policy);
+  // Straight into the pipe, as a hostile program in the container could.
+  const raw = async (text) => {
+    const s = await out.inside.open({ host: "example.com", port: 80 });
+    let got = "";
+    s.on("data", (d) => { got += d; });
+    s.write(text);
+    await new Promise((r) => { s.on("close", r); s.on("end", r); s.on("error", r); });
+    s.destroy();
+    return got;
+  };
+  try {
+    await raw("GET /a HTTP/1.1\r\nHost: evil.net\r\nUpgrade: websocket\r\nConnection: close, upgrade\r\n\r\n");
+    assert.deepEqual(seen, [["example.com", "/a", undefined]]);
+    assert.match(await raw("GET http://evil.net/ HTTP/1.1\r\nHost: evil.net\r\nConnection: close\r\n\r\n"), /^HTTP\/1.1 400/);
+    await raw("CONNECT evil.net:443 HTTP/1.1\r\nHost: evil.net\r\n\r\n");
+    await raw("\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03 not a web request\r\n\r\n");
+    assert.equal(seen.length, 1, "nothing else reached the server");
   } finally { out.close(); site.closeAllConnections(); site.close(); }
 });
 

@@ -776,7 +776,7 @@ sends a form on one. A link and typing without sending are not asked about. With
 What it makes is in `~/.arcflare/sandbox/<date>-<id>`. The container is deleted when you leave. Ctrl+C stops the model.
 
 It needs [Docker](https://docs.docker.com/get-started/get-docker/) on Windows, macOS or Linux. The first start builds the
-container from Docker Hub and Debian. It works with pages as text: it does not see pictures or control a desktop yet.
+container from Docker Hub and Debian. Websites work over HTTP/1.1 only, so a page that needs WebSockets may not. It works with pages as text: it does not see pictures or control a desktop yet.
 What it protects against, and what not, is in [SECURITY.md](SECURITY.md).
 
 ## The machine server

@@ -76,8 +76,12 @@ them. They are refreshable credentials. Treat that file like an SSH key.
 `arcflare sandbox` (`lib/sandbox/`) runs a model's tools in a Docker container. The model and ArcFlare stay outside; what
 the model writes is treated as hostile. The limits do not depend on the model:
 
-- **No network.** The container is started with `--network none`. Its only way out is a pipe to ArcFlare, which opens each
-  connection itself: to sites you allowed, on ports 80 and 443, and never to an address on your computer or network.
+- **No network.** The container is started with `--network none`. Its only way out is a pipe to ArcFlare, which makes each
+  web request itself: to sites you allowed, on ports 80 and 443, and never to an address on your computer or network.
+- **A request cannot slip to another site.** The container does not get a tunnel, in which a command could ask a shared
+  server (Cloudflare, say) for a site you did not allow. ArcFlare reads each request and sends it again under the allowed
+  site's own name, and checks that site's certificate. To do that it sees the content of https requests from the sandbox, on
+  your computer; it keeps none of it.
 - **None of your files.** Only a new, empty work folder is writable. `--folder` is mounted to read only. Refused are a
   folder that holds your home folder, hidden folders such as `~/.ssh`, `~/Library`, `AppData` and ArcFlare's own.
 - **No keys and no rights.** Your environment is not passed on. All capabilities are dropped, and processes and memory are
@@ -88,9 +92,6 @@ What it does not do:
 - **The list of sites is the boundary, the questions about buttons are not.** A command can send data to any site you
   allowed without a question. Allow a site only if the model may also send it what is in `--folder`.
 - Allowing a site allows its subdomains. On shared hosts (`github.com`, say) that includes other people's pages.
-- ArcFlare checks the name a connection is opened for and dials that site's own address. What goes through it is encrypted
-  and is not looked at. Many sites share the servers of a large host such as Cloudflare, and a hostile command could use a
-  connection to an allowed site to reach another site on the same servers, if that host permits it.
 - Typing into a page is not asked about, but some pages send what is typed before you press anything.
 - Chromium's own sandbox is off in the container, so a page that breaks out of the browser is in the container, and what
   holds it there is Docker and the Linux kernel.

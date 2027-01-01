@@ -39,7 +39,13 @@ const sandbox = require("../lib/sandbox");
     assert.deepEqual(asked, []);
     await has("browser_open", { url: "https://example.com/" }, /Example Domain/);
     await has("bash", { command: "curl -sS -m 20 https://example.com" }, /Example Domain/);
+    await has("bash", { command: "curl -sS -m 20 -H 'Host: www.iana.org' https://example.com; curl -sS -m 20 --connect-to www.iana.org:443:example.com:443 https://www.iana.org" }, /Example Domain[^]*www\.iana\.org is not a site/);
     assert.deepEqual(asked, ["Let the sandbox reach example.com?"]);
+    await has("allow_site", { site: "pypi.org" }, /can be reached/);
+    await has("allow_site", { site: "files.pythonhosted.org" }, /can be reached/);
+    await has("allow_site", { site: "github.com" }, /can be reached/);
+    await has("bash", { command: "python3 -c \"import urllib.request as u; print(u.urlopen('https://pypi.org/simple/six/').status)\"" }, /^200/);
+    await has("bash", { command: "git clone -q --depth 1 https://github.com/octocat/Hello-World.git && ls Hello-World" }, /README/);
   } finally { box.close(); }
   console.log("the sandbox works and is closed");
   process.exit(0);
