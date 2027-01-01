@@ -98,6 +98,10 @@ What it does not do:
 - Typing into a page is not asked about, but some pages send what is typed before you press anything.
 - Chromium's own sandbox is off in the container, so a page that breaks out of the browser is in the container, and what
   holds it there is Docker and the Linux kernel.
+- **On Linux without Docker, bubblewrap makes the sandbox.** Network, files, environment, memory and processes are limited the
+  same way, with systemd for the last two. It is a little weaker: Docker's filter of system calls is not there, so more of the
+  kernel can be attacked, and the model can read the programs in `/usr`. Nothing of `/home` is there, and of `/etc` only
+  fonts, certificates and how libraries are found.
 - Results are made by a model that may have read hostile pages. Look at a script before you run it on your computer.
 
 ## Questions from GitHub
@@ -108,7 +112,7 @@ on public repositories, where a pull request from a stranger could run code on y
 
 - Only comments by the account of the token are answered, compared by its number and not its name. Whoever can write
   comments as you, such as an app you gave access, can ask too.
-- A pull request can hold text that steers the model. The model has no tools, so the worst it can do is a wrong answer
+- A pull request can hold text that steers the model. Without `--work` the model has no tools, so the worst it can do is a wrong answer
   posted under your name. In an answer, `@name` is broken up so that it mentions nobody and starts no bot, pictures are
   not loaded, a link shows where it goes, and the first line is always ours, so an answer is never a command to another bot.
 - With `--reviewer`, a second account posts reviews when you pick it under "Request reviews". Only requests by your own
@@ -116,6 +120,26 @@ on public repositories, where a pull request from a stranger could run code on y
   change code, because GitHub gives that to everyone invited to a personal repository. Give it the smallest scope, keep it
   like a password, and delete it on GitHub when you stop using it.
 - Errors are shown in the terminal and not posted, because they can hold paths of your computer.
+
+With `--work` (`lib/github-work.js`) the model changes files, on `/arc do` and for standby issues. Both only count when your
+account wrote them. Somebody with write access can edit your issue, and then what they wrote is the task.
+
+- The model works in [the sandbox](#the-sandbox), on a copy without git remotes, tokens or files that are named like keys. A key
+  under another name is not noticed. Websites are closed unless you name them with `--allow`.
+- On your computer the changed files are only read, after the container is gone. Links are not followed, and git is not run on
+  the folder, because git settings that a model wrote could start a program.
+- Your token only makes a new branch, a draft pull request and a comment. Without `--merge`, no branch that exists is changed.
+- Changes to hidden files and folders are refused, except `.gitignore`: workflows, and settings such as `.claude`, `.husky` and
+  `.npmrc`, can start programs. **But a workflow or a hosting service that runs on every branch runs the model's code**,
+  with whatever secrets that run has. Text by strangers in the issue can steer that code. Before you write `/arc do` on
+  something a stranger wrote, read it, and keep secrets out of runs on branches that are not merged.
+  For a standby issue the model only gets your own text and comments.
+- Read a pull request by a model as you would one by a stranger.
+
+With `--merge` (`lib/github-merge.js`) nobody reads it. Code decides, not the model: your own issue, passed checks, no deleted files or
+weakened tests, and no files about releases, licences, rules, signing in, updates or the sandbox. That does not stop everything. A page that the model
+reads, on a site you opened with `--allow`, can steer what it writes, and checks only find what they look for. So with
+`--allow`, and for every `/arc every` issue, the issue must name the files that may change. If your main branch goes live by itself, so does a mistake.
 
 ## Recommendations
 

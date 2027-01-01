@@ -789,8 +789,8 @@ const HELP_GROUPS = [
   ["agent & harnesses", [
     ["arcflare agent", "[model]", "coding agent: tools, MCP, skills"],
     ["arcflare agent", "--resume", "pick up a saved session (--continue: the latest)"],
-    ["arcflare sandbox", "[model] -p \"task\"", "a model with a browser and a shell in a closed container; needs Docker"],
-    ["arcflare github", "[model] --repo <owner/name>", "answer your GitHub comments that start with /arc, also from your phone (--reviewer <account>: pick it for reviews)"],
+    ["arcflare sandbox", "[model] -p \"task\"", "a model with a browser and a shell in a closed container; needs Docker, or bubblewrap on Linux"],
+    ["arcflare github", "[model] --repo <owner/name>", "answer your GitHub comments that start with /arc, also from your phone (--reviewer <account>: pick it for reviews; --work: /arc do opens draft pull requests; --merge: and merges them when the checks pass)"],
     ["arcflare skills", "[on|off <name>]", "list agent skills, or switch one on or off"],
     ["arcflare use", "<harness> [m]", "configure + launch (--no-launch, --yolo, --ask)"],
     ["arcflare harness update", "[id]", "update Codex, OpenCode, Hermes, DeepSeek agents, Claude Code"],
@@ -3036,6 +3036,14 @@ async function main() {
       const at = argv.indexOf("--repo");
       const repos = at > 0 ? (argv.splice(at, 2)[1] || "").split(",").map((x) => x.trim()).filter(Boolean) : [];
       if (!repos.length || !repos.every((r) => /^[\w-]+\/[\w.-]+$/.test(r))) die("say which repositories: arcflare github [model] --repo owner/name,owner/other");
+      const aAt = argv.indexOf("--allow");
+      const allow = aAt > 0 ? (argv.splice(aAt, 2)[1] || "").split(",").map((x) => x.trim()).filter(Boolean) : [];
+      const wAt = argv.indexOf("--work");
+      const works = wAt > 0 && !!argv.splice(wAt, 1);
+      if (allow.length && !works) die("--allow is for --work: the sites that its sandbox may reach");
+      const mAt = argv.indexOf("--merge");
+      const merges = mAt > 0 && !!argv.splice(mAt, 1);
+      if (merges && !works) die("--merge is for --work: it merges what the model made, when GitHub's checks pass");
       const rAt = argv.indexOf("--reviewer");
       const name = rAt > 0 ? argv.splice(rAt, 2)[1] || "" : null;
       if (name !== null && !/^[a-z\d][a-z\d-]*$/i.test(name)) die("--reviewer needs the name of a GitHub account");
@@ -3055,13 +3063,24 @@ async function main() {
         reviewer = { api: as, me: (await as("/user").catch((e) => die(e.message))).data };
         if (reviewer.me.login.toLowerCase() !== name.toLowerCase()) die(`GitHub says that the sign-in for ${name} belongs to ${reviewer.me.login}`);
       }
+      let ready = null;
+      if (works) try { ready = require("../lib/sandbox").prepare({ allow }); } catch (e) { die(e.message); }
       const log = (t) => console.log(`  ${c.dim(new Date().toLocaleTimeString())} ${t.replace(/[\x00-\x1f\x7f-\x9f]/g, " ")}`);
       console.log(`  ${c.green(ui.sym.ok)} waiting for comments by ${c.accent(conn.me.login)} that start with ${c.accent("/arc")} on ${repos.join(", ")}`);
       if (reviewer) console.log(`  ${c.green(ui.sym.ok)} and for your review requests to ${c.accent(reviewer.me.login)}`);
-      console.log(`  ${c.dim(`${displayName(sel.model)} loads at the first question. It can only answer, not change anything. Ctrl-C stops.`)}`);
+      console.log(`  ${c.dim(`${displayName(sel.model)} loads at the first question. ${works ? `It works in a closed container and opens ${merges ? "pull requests" : "draft pull requests. It never merges"}.` : "It can only answer, not change anything."} Ctrl-C stops.`)}`);
+      if (works) console.log(`  ${c.green(ui.sym.ok)} ${c.accent("/arc do <task>")} makes a draft pull request; sites it may reach: ${ready.sites.join(", ") || "none"}`);
+      if (merges) console.log(`  ${c.accent(ui.sym.warn)} what it makes is merged without you when GitHub's checks pass. Ctrl-C stops that too`);
       if (conn.open.length) console.log(`  ${c.accent(ui.sym.warn)} anyone can read the answers on ${conn.open.join(", ")}`);
       await github.watch({
-        ...conn, api, repos, reviewer, log, model: displayName(sel.model),
+        ...conn, api, repos, reviewer, log, model: displayName(sel.model), pending: merges ? new Set() : null, web: works && ready.sites.length > 0,
+        work: works ? (job) => require("../lib/github-work").work({
+          ...job, ready,
+          load: async () => {
+            const { port, id, ctx } = await loadQuietly(cfg, sel.model, log);
+            return { port, id, ctx: ctx || await engine.servedContext(port, id) || 4096, sampling: (models.loadMeta(sel.model) || {}).sampling || {} };
+          },
+        }) : null,
         ask: async ({ system, build }) => {
           const { port, id, ctx } = await loadQuietly(cfg, sel.model, log);
           const nCtx = ctx || await engine.servedContext(port, id) || 4096;

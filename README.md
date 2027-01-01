@@ -115,8 +115,8 @@ arcflare doctor
 | `arcflare run <model> "question"` | One answer, then exit. Reads piped text too: `git diff \| arcflare run <model> "review this"`. The model stays loaded for the next question; `arcflare stop` frees the memory |
 | `arcflare agent [model]` | Coding agent: tools, MCP, skills |
 | `arcflare agent --continue` / `--resume [id]` | Pick up the latest saved session, or choose one |
-| `arcflare sandbox [model] -p "task"` | A model with a browser and a shell in a closed container (needs Docker) |
-| `arcflare github [model] --repo owner/name` | Answer your comments on GitHub that start with `/arc`, also from your phone. `--reviewer <account>` adds a reviewer you can pick |
+| `arcflare sandbox [model] -p "task"` | A model with a browser and a shell in a closed container (needs Docker, or bubblewrap on Linux) |
+| `arcflare github [model] --repo owner/name` | Answer your comments on GitHub that start with `/arc`, also from your phone. `--reviewer <account>` adds a reviewer you can pick, `--work` lets `/arc do` open draft pull requests, `--merge` merges them when the checks pass |
 | `arcflare mcp` | Run the machine server on stdio (for any MCP client) |
 | `arcflare mcp --install` | Register it in `~/.arcflare/mcp.json` |
 | `arcflare use <harness> [model]` | Configure and launch a harness |
@@ -134,6 +134,7 @@ arcflare doctor
 | `arcflare gen` | 3D generation models (Hunyuan3D, TripoSR) and whether they are ready |
 | `arcflare gen setup <model>` | Install a generator (`--torch cuda\|cpu\|rocm`, `--torch-from <python>`, `--texture`) |
 | `arcflare gen 3d <image>` | Image → `.glb` mesh; `--prompt "…"` for text → mesh |
+| `arcflare gen edit "prompt" <clips>` | Your own video clips → one edited `.mp4`, planned by a local model (needs ffmpeg) |
 | `arcflare gen tts "text"` | Text → `.wav` speech (Qwen3-TTS, Kokoro, Chatterbox, VoxCPM2, OuteTTS) |
 | `arcflare shop [search]` | Browse the model hub: what fits your GPU, and download it (`--fits`, `--cat`, `--json`, `show <model>`); the exit code is 1 when nothing matches |
 | `arcflare shop best` | Download the general model that suits this GPU (`--dry-run` only says which) |
@@ -799,7 +800,11 @@ sends a form on one. A link and typing without sending are not asked about. With
 
 What it makes is in `~/.arcflare/sandbox/<date>-<id>`. The container is deleted when you leave. Ctrl+C stops the model.
 
-It needs [Docker](https://docs.docker.com/get-started/get-docker/) on Windows, macOS or Linux. The first start builds the
+On Linux without a working Docker it uses [bubblewrap](https://github.com/containers/bubblewrap) instead (the package
+`bubblewrap`, often there already), with the same limits. That needs no administrator rights, but also systemd, git and
+OpenSSL. The model then uses the programs of your computer, which it cannot change, so a browser or Python is only there if you have it.
+
+Otherwise it needs [Docker](https://docs.docker.com/get-started/get-docker/) on Windows, macOS or Linux. The first start builds the
 container from Docker Hub and Debian. Websites work over HTTP/1.1 only, so a page that needs WebSockets may not. It works with pages as text: it does not see pictures or control a desktop yet.
 What it protects against, and what not, is in [SECURITY.md](SECURITY.md).
 
@@ -822,8 +827,8 @@ which only comments: it never approves or blocks.
 
 - **Only you can ask.** It answers the account that the GitHub CLI is signed in with (`gh auth login`), or that `GH_TOKEN`
   belongs to. A fine-grained token needs "Issues" and "Pull requests", read and write, on those repositories.
-- **It can only answer.** The model has no tools here. It does not fetch or run the code, push or merge. You solve the
-  conflict yourself.
+- **It can only answer**, unless you start it with [`--work`](#let-it-do-the-work). The model has no tools here. It does not
+  fetch or run the code, push or merge. You solve the conflict yourself.
 - **Anyone who can see the repository can read the answers.** ArcFlare says at the start which ones are public.
 
 It looks for new comments every 20 seconds, and only sees those written while it runs. Comments on a line of code are not
@@ -852,6 +857,73 @@ that you made while ArcFlare was off are answered when it starts.
 - On a personal repository, GitHub lets everyone you invite change the code, and so can this token. ArcFlare uses it only to
   ask who it belongs to and to post reviews. The model never gets it.
 - Without the variable, ArcFlare uses the GitHub CLI's sign-in for that account, which may do more than that token.
+
+### Let it do the work
+
+```
+arcflare github qwen --repo you/project --reviewer your-bot --work
+```
+
+With `--work`, a comment such as `/arc do fix the typo on the start page` makes the model do it. It works on a copy of the
+repository in the [sandbox](#the-sandbox), so this needs Docker, or bubblewrap on Linux. The result is a **draft pull request** on a new branch.
+It never changes a branch that exists, and it only merges with [`--merge`](#let-it-merge). On an issue it starts from the main branch, and on a pull
+request from that one's branch, for work that somebody left half done.
+
+While it works, one comment on the issue or pull request shows how long it has been busy, how many steps it took and the last one,
+updated every 30 seconds. So you can follow it from your phone. It names files, programs and sites, never a whole command or the model's text.
+
+You can also steer it with a comment on any issue or pull request in a repository that it watches:
+
+| Comment | What happens |
+|---|---|
+| `/arc tell use the small icon` | The model reads it at its next step, within about half a minute |
+| `/arc stop` | The task ends. What it changed so far becomes a draft |
+| `/arc pause`, `/arc resume` | Nothing new begins until you resume. A running task goes on, so stop that first if you want |
+
+A question waits until the task is done, because one model does one thing at a time. A pause ends when `arcflare github` is started again.
+
+**Standby** is for work that somebody else normally does, such as a cloud model that can run out of credits. Write an issue
+that begins with one of these lines, and the task below it:
+
+```
+/arc every 14 hours
+/arc after 2 days
+```
+
+When nobody has changed that issue or commented on it for that long, the model does the task. So whoever normally does it changes the
+issue each time, and then your computer stays out of it. `every` goes on, but waits while its last pull request is open. `after` makes one pull request.
+Comments by others on such an issue count as activity, but the model does not get to read them.
+
+- Without `--reviewer`, the pull request is under your own name. With it, that account opens it and needs the right to change
+  code. The commit is in your name either way.
+- The sandbox reaches no website. `--allow a.com,b.org` opens some, for example to install packages. What is in the
+  repository can then be sent there too.
+- Changes to hidden files and folders, such as `.github` and `.claude`, are left out (not `.gitignore`), because they can start
+  programs. So are links and files over 5 MB.
+  Files that look like keys (`.env`, `*.pem`, `*.jks` and such) are removed from the copy before the model sees it.
+- A task ends after an hour or 150 steps. Meanwhile nothing else is answered. More than 200 changed files are not sent.
+- Other programs of yours, such as GitHub Actions or a preview of your site, may run the code of the new branch.
+  [SECURITY.md](SECURITY.md#questions-from-github) says what that means.
+
+### Let it merge
+
+```
+arcflare github qwen --repo you/project --reviewer your-bot --work --merge
+```
+
+With `--merge`, a pull request that the model made is merged without you when GitHub's checks pass. So it is as safe as your
+checks are, and you should start with a project that has good tests. One passed check is enough when none fails. It stays open, with a comment that says why, when
+
+- a check failed, none ran, or there are conflicts;
+- it deletes or renames a file, takes lines out of a test, or changes a test that an `Only:` line does not name;
+- it changes `package.json` (so a release stays yours), lock and build files, `AGENTS.md`, `CLAUDE.md`, `rules/`, `scripts/`, or a file whose name has to do
+  with licences, secrets, signing in, installing or updating;
+- the issue has a line such as `Only: lib/posts.ts, docs/` and it changes something else. An `/arc every` issue needs that line,
+  and so does every issue when you use `--allow`.
+
+It stays a draft when somebody else wrote the issue, when the task is on a pull request, or when the model stopped early or something was left out.
+Comments by others are not given to the model. It does not read which checks your branch protection asks for; GitHub refuses the merge when one is missing. To stop a merge, close the pull request, push to it or make it a draft. Ctrl-C stops them all: what
+was open then is left to you, also after a new start. `is:pr is:merged head:arc/` in GitHub's search lists what was merged.
 
 ## The machine server
 
@@ -1499,6 +1571,8 @@ lib/mcp/          the machine server: transport, processes, projects, probes,
 lib/gen/          3D generation: model registry, setup, the Python worker
 lib/rc.js         remote control: key, relay session, the two-source prompt
 lib/github.js     arcflare github: questions in GitHub comments
+lib/github-work.js  its --work: a task done in the sandbox, sent as a draft pull request
+lib/github-merge.js its --merge: what has to hold before such a pull request is merged
 lib/update.js     update checks and installs, online and offline
 lib/report.js     arcflare report: validate and send to arcflare.net
 lib/harness-update.js  arcflare harness update: plan and run each updater

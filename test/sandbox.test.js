@@ -207,6 +207,48 @@ test("the container gets no network, no rights, and the user's folder only to re
   assert.equal((a.match(/--mount/g) || []).length, 2);
 });
 
+const bubble = require("../lib/sandbox/bubble");
+const SPACE = { env: { HOME: "/tmp" }, files: ["sandbox/box.js"], lib: "/l" };
+
+test("without Docker: no network, no rights, nothing of the computer but its programs", { skip: process.platform !== "linux" }, () => {
+  const a = bubble.bubbleArgs({ work: "/w", input: "/in", io: "/s", node: "/n", chrome: { dir: "/c", name: "chrome" }, ...SPACE });
+  const all = a.join(" ");
+  for (const s of ["--unshare-all", "--cap-drop ALL", "--clearenv", "--disable-userns", "--new-session", "--die-with-parent", "--bind /w /work", "--ro-bind /in /input"]) assert.ok(all.includes(s), s);
+  assert.deepEqual(a.filter((x) => x === "--bind").length, 1, "only the work folder can be written");
+  const shown = a.flatMap((x, i) => (/^--ro-bind/.test(x) ? [a[i + 1]] : [])).filter((p) => !/^\/(usr|bin|sbin|lib|lib64|etc\/[\w./-]+)$/.test(p));
+  assert.deepEqual(shown, ["/n", "/l/sandbox/box.js", "/s", "/in", "/c"]);
+  assert.ok(!shown.includes("/etc"));
+});
+
+test("without Docker: a browser's own folder is shown, one that holds the home folder is not", { skip: process.platform !== "linux" }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "arc-chrome-"));
+  const home = process.env.HOME;
+  t.after(() => { process.env.HOME = home; fs.rmSync(dir, { recursive: true, force: true }); });
+  fs.mkdirSync(path.join(dir, "me"));
+  for (const f of ["chrome", "resources.pak"]) fs.writeFileSync(path.join(dir, f), "");
+  const bin = path.join(dir, "chrome");
+  assert.equal(bubble.browserElsewhere(bin).name, "chrome");
+  for (const h of [dir, path.join(dir, "me")]) { process.env.HOME = h; assert.equal(bubble.browserElsewhere(bin), null); }
+  process.env.HOME = home;
+  fs.rmSync(path.join(dir, "resources.pak"));
+  assert.equal(bubble.browserElsewhere(bin), null);
+});
+
+test("without Docker, for real: tools run, the home folder is not there, and nothing is left running", { skip: process.platform !== "linux" || bubble.problem() || false }, async (t) => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "arc-bubble-"));
+  const ready = { bubble, work, policy: new Policy({ allow: [] }) };
+  const box = await require("../lib/sandbox").open(ready);
+  t.after(() => { box.close(); fs.rmSync(work, { recursive: true, force: true }); });
+  const out = await box.call("bash", { command: `ls ${os.homedir()}; curl -sS -m 5 https://example.com; echo made > here; (while :; do date > tick; sleep 0.1; done) >/dev/null 2>&1 &` });
+  assert.match(out, /No such file/);
+  assert.match(out, /403/);
+  box.close();
+  const at = fs.readFileSync(path.join(work, "tick"), "utf8") + fs.statSync(path.join(work, "tick")).mtimeMs;
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(fs.readFileSync(path.join(work, "tick"), "utf8") + fs.statSync(path.join(work, "tick")).mtimeMs, at);
+  assert.equal(fs.readFileSync(path.join(work, "here"), "utf8"), "made\n");
+});
+
 test("a folder with keys or sign-ins is not shown to the model", () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "af-home-"));
   const mk = (...p) => { const d = path.join(home, ...p); fs.mkdirSync(d, { recursive: true }); return d; };
