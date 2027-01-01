@@ -54,7 +54,7 @@ final class LiveCall implements CallLine.Listener {
     final boolean emergency;
     volatile int state = RINGING;
     volatile String why = "";
-    volatile long answeredAt;
+    volatile long answeredAt, endedAt;
     volatile boolean speaker, muted;
     /** The model can see, so the screen offers the camera. */
     volatile boolean video;
@@ -210,9 +210,10 @@ final class LiveCall implements CallLine.Listener {
     void finish(String reason) {
         synchronized (this) {
             if (state == ENDED) return;
+            why = reason; // before the state: the screen reads both
+            endedAt = SystemClock.elapsedRealtime();
             state = ENDED;
         }
-        why = reason;
         CallLine l = line;
         if (l != null) l.close();
         current = null;

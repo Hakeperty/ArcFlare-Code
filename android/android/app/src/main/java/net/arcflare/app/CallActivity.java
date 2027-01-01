@@ -57,7 +57,9 @@ public class CallActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT); // as phone apps do; CallCamera counts on it
         call = LiveCall.current;
-        if (call == null) { call = LiveCall.made; LiveCall.made = null; }
+        LiveCall made = LiveCall.made;
+        LiveCall.made = null;
+        if (call == null && made != null && SystemClock.elapsedRealtime() - made.endedAt < 10_000) call = made;
         if (call == null) { finish(); return; }
 
         LinearLayout box = column();
