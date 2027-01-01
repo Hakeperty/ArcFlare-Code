@@ -157,3 +157,15 @@ test("an offline folder with a broken package.json is refused, not thrown", asyn
   assert.strictEqual(r.ok, false);
   assert.match(r.message, /not an ArcFlare folder/);
 });
+
+test("an npm update works with npm 12, which refuses web addresses unless asked", { skip: process.platform === "win32" && "the fake npm is a shell script" }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-upd-npm-"));
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "arcflare", version: "0.0.1" }));
+  fs.writeFileSync(path.join(dir, "npm"), '#!/bin/sh\ncase "$*" in *--allow-remote=root*https://*) exit 0 ;; esac\nexit 1\n', { mode: 0o755 });
+  const was = process.env.PATH;
+  process.env.PATH = dir + path.delimiter + was;
+  try {
+    const r = await upd.apply({ root: dir, fetchImpl: async () => ({ ok: true, text: async () => "a".repeat(40) + "\n" }), log: () => {}, confirm: async () => true });
+    assert.strictEqual(r.ok, true, r.message);
+  } finally { process.env.PATH = was; fs.rmSync(dir, { recursive: true, force: true }); }
+});

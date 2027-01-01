@@ -122,10 +122,11 @@ test("pair puts the RUNNING hub's port in the link, and says when no hub is runn
 // A server or a VPS: its own address is public, so there is no home network to pair over. That used to stop
 // `arcflare phone pair` with "the LAN address must be a private IPv4 address", though ArcFlare Connect needs no LAN.
 test("with no home-network address, pair works over ArcFlare Connect alone, and says what is missing without it", async (t) => {
-  const { lanAddresses } = require("../lib/hub/cli");
-  const { isLanHost } = require("../lib/hub/tunnel");
-  if (lanAddresses().some((a) => isLanHost(a))) return t.skip("this machine has a home-network address");
   const home = mkHome();
+  const was = process.env.NODE_OPTIONS;
+  t.after(() => { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; });
+  fs.writeFileSync(path.join(home, "no-network.js"), 'require("os").networkInterfaces = () => ({});\n');
+  process.env.NODE_OPTIONS = `--require ${JSON.stringify(path.join(home, "no-network.js"))}`;
   try {
     assert.strictEqual(run(home, ["phone", "user", "add", "alice", "--password-stdin"], "correct-horse-battery\n").status, 0);
     // No hub, so no Cloudflare address, and no LAN: nothing to put in a link. Say so, and what to do.

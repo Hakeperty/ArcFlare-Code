@@ -146,8 +146,16 @@ pub fn choose(cfg: &Value) -> Option<Build> {
     (at < all.len()).then(|| all.swap_remove(at))
 }
 
-/// Bytes of memory to plan a model with.
-pub fn free_bytes(cfg: &Value) -> f64 { Some(free_now(cfg)).filter(|&n| n > 0.0).unwrap_or_else(free_memory) }
+/// Bytes of memory to plan a model with, and the card's own free bytes when there is a card.
+pub fn free_bytes(cfg: &Value) -> (f64, Option<f64>) {
+    let free = free_now(cfg);
+    (if free > 0.0 { free } else { free_memory() }, choose(cfg).filter(Build::ok).map(|_| free))
+}
+
+/// Does this llama.cpp program write `word` when it is asked for `what`? In its own folder, as probe.
+pub fn says(exe: &Path, what: &str, word: &str) -> bool {
+    output(Command::new(exe).arg(what).current_dir(exe.parent().unwrap_or(Path::new("."))), Duration::from_secs(25)).is_ok_and(|(_, out, err)| out.contains(word) || err.contains(word))
+}
 
 /// Free bytes on the card, 0 when it is full, or of the computer when there is no card to ask. llama.cpp's own figure does not drop when another program uses the card,
 /// so what the system says is in use counts too.
