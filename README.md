@@ -879,7 +879,7 @@ arcflare github qwen --repo you/project --reviewer your-bot --work --merge
 ```
 
 With `--merge`, a pull request that the model made is merged without you when GitHub's checks pass. So it is as safe as your
-checks are. Any one that passes is enough, when none fails: start with a project that has good tests. It stays open, with a comment that says why, when
+checks are, and you should start with a project that has good tests. One passed check is enough when none fails. It stays open, with a comment that says why, when
 
 - a check failed, none ran, or there are conflicts;
 - it deletes or renames a file, takes lines out of a test, or changes a test that an `Only:` line does not name;
