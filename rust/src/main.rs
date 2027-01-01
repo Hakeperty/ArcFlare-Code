@@ -28,6 +28,8 @@ fn main() {
     let cfg = read_json(&home().join("config.json"));
     // With LM Studio, Strata or Basalt as the engine these are still the Node version's.
     let other = ["lmstudio", "strata", "basalt"].iter().any(|e| cfg["engine"] == *e);
+    // Help, and answers as JSON, are still the Node version's.
+    if args.iter().skip(1).any(|a| a == "--help" || a == "-h" || a == "--json") { node() }
     match args.first().map(String::as_str) {
         Some("ls" | "list" | "models") => print(&models::list(&models::discover())),
         Some("pull") => if !pull::pull(&cfg, &args) { node() },
