@@ -169,3 +169,9 @@ test("an npm update works with npm 12, which refuses web addresses unless asked"
     assert.strictEqual(r.ok, true, r.message);
   } finally { process.env.PATH = was; fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("an npm update goes where this copy is, not to npm's own folder", () => {
+  assert.strictEqual(upd.npmPrefix("/home/a/.arcflare/npm-global/lib/node_modules/arcflare", "linux"), "/home/a/.arcflare/npm-global");
+  assert.strictEqual(upd.npmPrefix("/home/a/project/node_modules/arcflare", "linux"), null);
+  assert.strictEqual(upd.npmPrefix("C:\\Users\\a b\\npm\\node_modules\\arcflare", "win32"), "C:\\Users\\a b\\npm");
+});
