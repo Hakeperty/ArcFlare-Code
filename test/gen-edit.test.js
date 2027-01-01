@@ -64,6 +64,8 @@ test("the length is made to fit, whatever the model's sums were", () => {
   assert.ok(Math.abs(secs({}, { length: 6 }) - 6) < 0.01, "shorter");
   assert.ok(Math.abs(secs({}, { length: 25 }) - 25) < 0.01, "longer, from footage that was left out");
   assert.ok(Math.abs(secs({}, { length: 90 }) - 32) < 0.01, "never more than the footage");
+  const mixed = E.timeline(E.readPlan(answer({ shots: use(1, 2) }), [shots[0], shot(2, 20, 28, { sound: true })], { length: 6 }));
+  assert.ok(mixed.every((p) => p.secs > 1.5), "a silent shot is not squeezed away by one with sound");
   assert.ok(secs({}, { length: 2 }) <= 2.5, "shots are dropped when there is no room for all");
 });
 
