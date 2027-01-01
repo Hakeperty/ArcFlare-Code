@@ -48,8 +48,11 @@ test("a plan is checked: unknown and repeated shots go, numbers are kept in rang
   const p = E.readPlan("Here you go: " + answer({ style: "disco", shots: [...use(2, 9, 2), { shot: 1, seconds: -3, speed: 50, caption: "a\n\u009bb" }] }), shots, { shape: "tall" });
   assert.deepStrictEqual(p.shots.map((s) => [s.shot.id, s.seconds, s.speed, s.caption]), [[2, 0, 1, ""], [1, 0, 2, "a b"]]);
   assert.deepStrictEqual([p.style, p.shape], ["clean", "tall"]);
-  assert.deepStrictEqual(E.readPlan(answer({ leave_out: [1], shots: use(1, 2) }), shots).shots.map((s) => s.shot.id), [2], "a shot that does not fit stays out");
-  assert.deepStrictEqual(E.readPlan(answer({ leave_out: [1, 2], shots: use(2) }), shots).shots.map((s) => s.shot.id), [2], "leaving out everything is not an answer");
+  assert.deepStrictEqual(E.readPlan(answer({ fits: { 1: false, 2: true }, shots: use(1, 2) }), shots).shots.map((s) => s.shot.id), [2], "a shot that does not fit stays out");
+  assert.deepStrictEqual(E.readPlan(answer({ fits: { 1: false, 2: false }, shots: use(2) }), shots).shots.map((s) => s.shot.id), [2], "ruling out everything is not an answer");
+  const more = [...shots, shot(3, 0, 8, { clip: { ...clip, file: "/v/b.mp4" } })], forgot = { fits: { 1: true, 2: true, 3: true }, shots: use(1, 2) };
+  assert.deepStrictEqual(E.readPlan(answer(forgot), more, { length: 10 }).shots.map((s) => s.shot.id), [1, 2, 3], "a clip that fits is not forgotten");
+  assert.deepStrictEqual(E.readPlan(answer(forgot), more).shots.map((s) => s.shot.id), [1, 2]);
   assert.throws(() => E.readPlan(answer({ shots: use(9) }), shots), /no shot from the list/);
   assert.throws(() => E.readPlan("I cannot do that", shots), /not JSON/);
 });
