@@ -200,6 +200,7 @@ test("without the compiler, the first request for a new program brings one line 
   assert.ok(!fs.existsSync(dir));
   fs.rmSync(mark, { force: true });
   install();
+  put(path.join(dir, "bin", "arcproof"), "x"); // the compiler of the Linux asked about, whatever this test runs on
   assert.strictEqual(arcproof.offer("Write a tool that counts words", linux), "");
   fs.rmSync(dir, { recursive: true, force: true });
   skills.setEnabled("arcproof", false, HOME);
