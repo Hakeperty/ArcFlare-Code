@@ -192,17 +192,18 @@ test("github work: a model that only reads is told to begin, until it has change
   class Agent {
     constructor(o) { this.o = o; }
     async send() {
-      for (let i = 1; i <= 75; i++) {
+      for (let i = 1; i <= 130; i++) {
         if (i === 60) changed = " M a.js\n";
         const out = await this.o.tools.call("read_file", { path: "a.js" });
         if (/no file is changed yet/.test(out)) told.push(i);
+        if (/only about 30 more steps/.test(out)) told.push("finish", i);
         if (/owner says to you now: be quick/.test(out)) told.push("owner");
       }
       return { ok: true, content: "done" };
     }
   }
   await gw.work({ ready: { sites: [] }, load: async () => ({ port: 1, id: "m", ctx: 9000 }), tarball: Buffer.from(""), build: async () => "", log() {}, sandbox, Agent, steer: { said: ["be quick"] } });
-  assert.deepEqual(told, ["owner", 25, 50]);
+  assert.deepEqual(told, ["owner", 25, 50, "finish", 120]);
 });
 
 test("steer: the owner can tell a running task something and stop it; a stranger cannot", async () => {
