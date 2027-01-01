@@ -126,6 +126,17 @@ test("pull defaults to Q4_K_M and names what exists when a tag is missing", () =
   assert.throws(() => hf.pickFiles([sib("README.md")], ""), /no GGUF/);
 });
 
+test("pull takes the model, not the draft model that is listed before it", () => {
+  // ggml-org/gpt-oss-20b-GGUF as listed on 2027-01-01: no Q4_K_M, and the 1.7 GB draft comes first.
+  const repo = [sib("eagle3-gpt-oss-20b-BF16.gguf"), sib("eagle3-gpt-oss-20b-Q8_0.gguf"), sib("gpt-oss-20b-MXFP4.gguf")];
+  assert.deepStrictEqual(names(hf.pickFiles(repo, "")), ["gpt-oss-20b-MXFP4.gguf"]);
+  assert.throws(() => hf.pickFiles(repo, "Q8_0"), /no "Q8_0" file in this repo; it has: MXFP4$/);
+  assert.deepStrictEqual(names(hf.pickFiles([sib("d/mtp-M-Q4_K_M.gguf"), sib("d/M-Q4_K_M.gguf")], "")), ["d/M-Q4_K_M.gguf"]);
+  // Asked for by name, or all that the repo has.
+  assert.deepStrictEqual(names(hf.pickFiles(repo, "eagle3-gpt-oss-20b-Q8_0")), ["eagle3-gpt-oss-20b-Q8_0.gguf"]);
+  assert.deepStrictEqual(names(hf.pickFiles([sib("mtp-M-Q8_0.gguf")], "")), ["mtp-M-Q8_0.gguf"]);
+});
+
 // --------------------------------------------------------------- download ----
 
 const BODY = crypto.randomBytes(256 * 1024);

@@ -108,7 +108,7 @@ fn strip_ext(name: &str) -> &str {
     name
 }
 
-fn is_auxiliary(name: &str) -> bool {
+pub fn is_auxiliary(name: &str) -> bool {
     let n = name.to_lowercase();
     has_mmproj(&n) || n.starts_with("mtp-") || n.contains("eagle3")
 }
