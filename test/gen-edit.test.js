@@ -24,6 +24,8 @@ test("clips and the prompt are told apart, and a bad request is refused at once"
   const r = E.checkEdit({ words: ["make it fast", a, b, a] });
   assert.deepStrictEqual([r.prompt, r.clips], ["make it fast", [a, b]]);
   assert.strictEqual(E.checkEdit({ words: ["turn a.mp4 and b.mp4", "into one", a] }).prompt, "turn a.mp4 and b.mp4 into one");
+  assert.deepStrictEqual(E.checkEdit({ words: ["x", path.join(dir, "*.mov")] }).clips, [b], "Windows shells leave * to the program");
+  assert.throws(() => E.checkEdit({ words: ["x", path.join(dir, "*.webm")] }), /no such file/);
   assert.throws(() => E.checkEdit({ words: ["x", path.join(dir, "gone.mp4")] }), /no such file/);
   assert.throws(() => E.checkEdit({ words: ["make it fast"] }), /give the clips/);
   assert.throws(() => E.checkEdit({ words: [a] }), /say what you want/);
