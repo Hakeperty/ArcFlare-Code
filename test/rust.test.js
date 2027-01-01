@@ -96,6 +96,10 @@ test("ls with no models says where it looked", { skip }, async () => {
   assert.match(out, /no GGUF models found/);
 });
 
+test("--help runs nothing", { skip }, async () => {
+  for (const args of [["ls", "--help"], ["stop", "-h"], ["pull", "a/b", "--help"]]) assert.match((await same(args)).out, /^ {2}arcflare /m);
+});
+
 test("ls lists the same models, and writes the same metadata.json", { skip }, async () => {
   fixtures();
   forget();
@@ -108,6 +112,10 @@ test("ls lists the same models, and writes the same metadata.json", { skip }, as
   await same(["ls"]); // now from the cache
   await same(["list"], { extra: { FORCE_COLOR: "1" } });
   await same(["models"], { extra: { LLAMA_CACHE: path.join(home, "llamacpp") + path.sep + "." + path.sep, ARCFLARE_MODELS: "" } });
+});
+
+test("ls --json says the same", { skip }, async () => {
+  assert.ok(Array.isArray(JSON.parse((await same(["ls", "--json"])).out)));
 });
 
 test("ls into a pipe that closes early ends quietly", { skip: skip || (process.platform === "win32" && "needs sh") }, async () => {
@@ -189,6 +197,7 @@ test("serve starts the server, leaves it running, and stop ends it", needsFake, 
   assert.deepStrictEqual(seen[1], seen[0]);
   assert.match(seen[1].first.out, /starting llama-server… 0s\n.*ready on 127\.0\.0\.1:\d+\n.*\/v1\n$/);
   assert.match(seen[1].log, /models in \/some\/models/);
+  assert.match(seen[1].log, /websites: localhost/);
   assert.match(seen[1].stopped.out, /stopped/);
 });
 

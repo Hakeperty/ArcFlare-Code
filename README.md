@@ -109,13 +109,14 @@ arcflare doctor
 | Command | What it does |
 | --- | --- |
 | `arcflare` | The menu: harness → model → context |
-| `arcflare ls` | List discovered GGUF models |
+| `arcflare ls` | List discovered GGUF models (`--json` for scripts) |
 | `arcflare pull <repo>[:Q]` | Download a GGUF from Hugging Face (resumable, checksummed; no llama.cpp needed) |
 | `arcflare run <model>` | Start the server and chat. `/clear` starts over, `/save` keeps the chat as Markdown, Ctrl-C stops a reply |
 | `arcflare run <model> "question"` | One answer, then exit. Reads piped text too: `git diff \| arcflare run <model> "review this"`. The model stays loaded for the next question; `arcflare stop` frees the memory |
 | `arcflare agent [model]` | Coding agent: tools, MCP, skills |
 | `arcflare agent --continue` / `--resume [id]` | Pick up the latest saved session, or choose one |
 | `arcflare sandbox [model] -p "task"` | A model with a browser and a shell in a closed container (needs Docker) |
+| `arcflare github [model] --repo owner/name` | Answer your comments on GitHub that start with `/arc`, also from your phone |
 | `arcflare mcp` | Run the machine server on stdio (for any MCP client) |
 | `arcflare mcp --install` | Register it in `~/.arcflare/mcp.json` |
 | `arcflare use <harness> [model]` | Configure and launch a harness |
@@ -129,12 +130,13 @@ arcflare doctor
 | `arcflare memory [profile]` | `lean` \| `balanced` \| `max` |
 | `arcflare batch [size]` | Physical batch: prefill speed against VRAM |
 | `arcflare stream [on\|off]` | [Models too big for the GPU](#models-too-big-for-the-gpu) from memory or the SSD (off by default) |
-| `arcflare fit [model]` | What fits, and with `--run` what actually runs best |
+| `arcflare fit [model]` | What fits (`--json` for scripts), and with `--run` what actually runs best |
 | `arcflare gen` | 3D generation models (Hunyuan3D, TripoSR) and whether they are ready |
 | `arcflare gen setup <model>` | Install a generator (`--torch cuda\|cpu\|rocm`, `--torch-from <python>`, `--texture`) |
 | `arcflare gen 3d <image>` | Image → `.glb` mesh; `--prompt "…"` for text → mesh |
 | `arcflare gen tts "text"` | Text → `.wav` speech (Qwen3-TTS, Kokoro, Chatterbox, VoxCPM2, OuteTTS) |
-| `arcflare shop [search]` | Browse the model hub: what fits your GPU, and download it (`--fits`, `--cat`, `--json`, `show <model>`) |
+| `arcflare shop [search]` | Browse the model hub: what fits your GPU, and download it (`--fits`, `--cat`, `--json`, `show <model>`); the exit code is 1 when nothing matches |
+| `arcflare shop best` | Download the general model that suits this GPU (`--dry-run` only says which) |
 | `arcflare uninstall` | Remove ArcFlare and its files; lists everything first (`--dry-run`, `--models`, `--keep-cli`) |
 | `arcflare rc` | Remote control: QR code, key and relay (`/rc` inside a session; `arcflare rc qr` for just the code) |
 | `arcflare update` | Show what's new and install it (`--check`, `--yes`, `--pack`, `--from <tgz\|dir>` offline) |
@@ -144,12 +146,12 @@ arcflare doctor
 | `arcflare report` | Send a bug, complaint or idea to [arcflare.net/report](https://arcflare.net/report) (`--title`, `--body`, `--kind`); `/report` in a session |
 | `arcflare mcp logout <server\|--all>` | Delete stored OAuth tokens for hosted MCP servers |
 | `arcflare doctor` | Check engine, GPU and harnesses |
-| `arcflare engine install` | Download llama.cpp for this machine (`--vulkan`, `--cuda`, `--cpu`, `--rocm`) |
+| `arcflare engine install` | Download llama.cpp for this machine (`--vulkan`, `--cuda`, `--cpu`, `--rocm`; `--if-missing` leaves an engine you already have alone) |
 | `arcflare set-engine <path>` | Remember where `llama-server` lives |
 | `arcflare engine lmstudio` | Run models in LM Studio instead (`--lms <path>`, `--port N`); `arcflare engine llamacpp` switches back |
 | `arcflare engine runtime` | Pick LM Studio's runtime (Vulkan, ROCm, CUDA, CPU) |
 
-`arcflare <model>` is shorthand for `arcflare run <model>`.
+`arcflare <model>` is shorthand for `arcflare run <model>`. `arcflare <command> --help` lists the options of one command, and runs nothing.
 
 ## Models
 
@@ -801,6 +803,32 @@ It needs [Docker](https://docs.docker.com/get-started/get-docker/) on Windows, m
 container from Docker Hub and Debian. Websites work over HTTP/1.1 only, so a page that needs WebSockets may not. It works with pages as text: it does not see pictures or control a desktop yet.
 What it protects against, and what not, is in [SECURITY.md](SECURITY.md).
 
+## Questions from GitHub
+
+```
+arcflare github qwen --repo you/project,you/other
+```
+
+While this runs, write a comment on a pull request or an issue, in the GitHub app on your phone or anywhere else:
+
+```
+/arc how do I solve this merge conflict?
+```
+
+The model on your computer reads the pull request and answers in a new comment, under your name. It gets the description
+and the changes, and with a merge conflict also what the other branch changed in the same files. On an issue it gets the
+issue and its first 100 comments. `/arc` alone asks for a review.
+
+- **Only you can ask.** It answers the account that the GitHub CLI is signed in with (`gh auth login`), or that `GH_TOKEN`
+  belongs to. A fine-grained token needs "Issues" and "Pull requests", read and write, on those repositories.
+- **It can only answer.** The model has no tools here. It does not fetch or run the code, push or merge. You solve the
+  conflict yourself.
+- **Anyone who can see the repository can read the answers.** ArcFlare says at the start which ones are public.
+
+It looks for new comments every 20 seconds, and only sees those written while it runs. Comments on a line of code are not
+seen. At most 60,000 characters are read, less with a small context, and the answer says when something was left out. The
+model stays loaded after an answer; `arcflare stop` frees the memory.
+
 ## The machine server
 
 `arcflare mcp` is an MCP server for the computer it runs on: it opens things,
@@ -1156,7 +1184,8 @@ Before a third-party server is added the store shows who makes it and the exact 
 that will run, and asks; in a script, pass `--yes`.
 
 The catalogue ships with ArcFlare (`lib/store`), so the store works offline, and is
-refreshed from arcflare.net when that answers. What comes from the network is held to a
+refreshed from arcflare.net when that answers. A search that finds nothing ends with exit
+code 1. What comes from the network is held to a
 launcher and a package name: an entry that wants a shell is dropped.
 
 ## The shop
@@ -1167,6 +1196,11 @@ size, VRAM and licence, with a **fits / tight / too big** mark against the
 memory actually free on your GPU. One keypress downloads it (`arcflare pull`)
 or sets it up (`arcflare gen setup`). Hub entries whose command is only a
 placeholder are shown as such and never run.
+
+`arcflare shop best` picks for you: the largest base model of the Arc `arc`, ArcFlare's
+general one, that fits the GPU memory free now, or its smallest when there is no GPU. It
+names the model's licence. `--dry-run` says which without downloading. When none fits, or the
+download fails, the exit code is 1.
 
 The catalogue comes from arcflare.net/api/hub and is cached for six hours.
 Offline, the shop uses the last saved copy, or on a machine that has never been
@@ -1379,6 +1413,12 @@ wrong header byte order fails here rather than only against a live Blender.
 ArcFlare serves the OpenAI API on **port 11434** — Ollama's port — so tools
 already pointed at a local Ollama work with no config change.
 
+A page in your browser cannot use it: llama.cpp refuses requests that come from another website,
+or from another port on this computer. To allow a page, name its address before the server starts:
+`LLAMA_ARG_CORS_ORIGINS=https://example.com arcflare serve --restart` (several with commas, `*` for
+all; on Windows `set` the variable first). Programs on this computer are not affected. One in
+Docker Desktop that calls `host.docker.internal` is: allow `http://host.docker.internal:11434`.
+
 When it does need to write config, it backs the file up first
 (`<file>.arcflare-bak`) and only touches the keys it owns.
 
@@ -1424,6 +1464,7 @@ lib/mcp/          the machine server: transport, processes, projects, probes,
                   desktop control, Blender
 lib/gen/          3D generation: model registry, setup, the Python worker
 lib/rc.js         remote control: key, relay session, the two-source prompt
+lib/github.js     arcflare github: questions in GitHub comments
 lib/update.js     update checks and installs, online and offline
 lib/report.js     arcflare report: validate and send to arcflare.net
 lib/harness-update.js  arcflare harness update: plan and run each updater

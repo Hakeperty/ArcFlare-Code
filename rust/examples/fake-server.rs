@@ -17,6 +17,7 @@ fn main() {
     if args.iter().any(|a| a == "--list-devices") { print!("{}", read("devices").unwrap_or_default()); return; }
     if args.iter().any(|a| a == "--help") { print!("{}", read("help").unwrap_or_default()); return; }
     eprintln!("fake server, models in {}", std::env::var("LLAMA_CACHE").unwrap_or_default());
+    eprintln!("websites: {}", std::env::var("LLAMA_ARG_CORS_ORIGINS").unwrap_or_default());
     if read("fail").is_ok() {
         eprintln!("error: this is why");
         std::process::exit(1);
