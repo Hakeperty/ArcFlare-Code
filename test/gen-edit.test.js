@@ -51,7 +51,7 @@ test("a plan is checked: unknown and repeated shots go, numbers are kept in rang
   assert.deepStrictEqual(E.readPlan(answer({ fits: { 1: false, 2: true }, shots: use(1, 2) }), shots).shots.map((s) => s.shot.id), [2], "a shot that does not fit stays out");
   assert.deepStrictEqual(E.readPlan(answer({ fits: { 1: false, 2: false }, shots: use(2) }), shots).shots.map((s) => s.shot.id), [2], "ruling out everything is not an answer");
   const more = [...shots, shot(3, 0, 8, { clip: { ...clip, file: "/v/b.mp4" } })], forgot = { fits: { 1: true, 2: true, 3: true }, shots: use(1, 2) };
-  assert.deepStrictEqual(E.readPlan(answer(forgot), more, { length: 10 }).shots.map((s) => s.shot.id), [1, 2, 3], "a clip that fits is not forgotten");
+  assert.deepStrictEqual(E.readPlan(answer(forgot), more, { length: 10 }).shots.map((s) => s.shot.id), [1, 3, 2], "a clip that fits is not forgotten, and the ending stays");
   assert.deepStrictEqual(E.readPlan(answer(forgot), more).shots.map((s) => s.shot.id), [1, 2]);
   assert.throws(() => E.readPlan(answer({ shots: use(9) }), shots), /no shot from the list/);
   assert.throws(() => E.readPlan("I cannot do that", shots), /not JSON/);
