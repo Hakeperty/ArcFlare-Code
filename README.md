@@ -116,7 +116,7 @@ arcflare doctor
 | `arcflare agent [model]` | Coding agent: tools, MCP, skills |
 | `arcflare agent --continue` / `--resume [id]` | Pick up the latest saved session, or choose one |
 | `arcflare sandbox [model] -p "task"` | A model with a browser and a shell in a closed container (needs Docker) |
-| `arcflare github [model] --repo owner/name` | Answer your comments on GitHub that start with `/arc`, also from your phone |
+| `arcflare github [model] --repo owner/name` | Answer your comments on GitHub that start with `/arc`, also from your phone. `--reviewer <account>` adds a reviewer you can pick |
 | `arcflare mcp` | Run the machine server on stdio (for any MCP client) |
 | `arcflare mcp --install` | Register it in `~/.arcflare/mcp.json` |
 | `arcflare use <harness> [model]` | Configure and launch a harness |
@@ -795,7 +795,8 @@ While this runs, write a comment on a pull request or an issue, in the GitHub ap
 
 The model on your computer reads the pull request and answers in a new comment, under your name. It gets the description
 and the changes, and with a merge conflict also what the other branch changed in the same files. On an issue it gets the
-issue and its first 100 comments. `/arc` alone asks for a review.
+issue and its first 100 comments. `/arc` alone, or `/arc review`, asks for a review. On a pull request that is posted as a review,
+which only comments: it never approves or blocks.
 
 - **Only you can ask.** It answers the account that the GitHub CLI is signed in with (`gh auth login`), or that `GH_TOKEN`
   belongs to. A fine-grained token needs "Issues" and "Pull requests", read and write, on those repositories.
@@ -806,6 +807,29 @@ issue and its first 100 comments. `/arc` alone asks for a review.
 It looks for new comments every 20 seconds, and only sees those written while it runs. Comments on a line of code are not
 seen. At most 60,000 characters are read, less with a small context, and the answer says when something was left out. The
 model stays loaded after an answer; `arcflare stop` frees the memory.
+
+### Pick it under "Request reviews"
+
+GitHub only lets you pick accounts that can see the repository, so this takes a second account. Its terms
+[allow one free machine account](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service) next to your
+own, made by a person. Make it, and invite it to the repositories. Then make a
+[classic token](https://github.com/settings/tokens/new) **while signed in as that account**, and start ArcFlare with it:
+
+```
+ARCFLARE_REVIEWER_TOKEN=<its token> arcflare github qwen --repo you/project --reviewer your-bot
+```
+
+In PowerShell, set it first: `$env:ARCFLARE_REVIEWER_TOKEN = "<its token>"`.
+
+When you pick that account under "Request reviews", it posts the review. Requests by others are left alone. Requests
+that you made while ArcFlare was off are answered when it starts.
+
+- Give the token only `public_repo`, or `repo` when a repository is private. A fine-grained token
+  [does not work](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+  for a repository that belongs to somebody else. Let it expire.
+- On a personal repository, GitHub lets everyone you invite change the code, and so can this token. ArcFlare uses it only to
+  ask who it belongs to and to post reviews. The model never gets it.
+- Without the variable, ArcFlare uses the GitHub CLI's sign-in for that account, which may do more than that token.
 
 ## The machine server
 

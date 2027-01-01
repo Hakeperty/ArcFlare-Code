@@ -786,7 +786,7 @@ const HELP_GROUPS = [
     ["arcflare agent", "[model]", "coding agent: tools, MCP, skills"],
     ["arcflare agent", "--resume", "pick up a saved session (--continue: the latest)"],
     ["arcflare sandbox", "[model] -p \"task\"", "a model with a browser and a shell in a closed container; needs Docker"],
-    ["arcflare github", "[model] --repo <owner/name>", "answer your GitHub comments that start with /arc, also from your phone"],
+    ["arcflare github", "[model] --repo <owner/name>", "answer your GitHub comments that start with /arc, also from your phone (--reviewer <account>: pick it for reviews)"],
     ["arcflare skills", "[on|off <name>]", "list agent skills, or switch one on or off"],
     ["arcflare use", "<harness> [m]", "configure + launch (--no-launch, --yolo, --ask)"],
     ["arcflare harness update", "[id]", "update Codex, OpenCode, Hermes, DeepSeek agents, Claude Code"],
@@ -2968,6 +2968,9 @@ async function main() {
       const at = argv.indexOf("--repo");
       const repos = at > 0 ? (argv.splice(at, 2)[1] || "").split(",").map((x) => x.trim()).filter(Boolean) : [];
       if (!repos.length || !repos.every((r) => /^[\w-]+\/[\w.-]+$/.test(r))) die("say which repositories: arcflare github [model] --repo owner/name,owner/other");
+      const rAt = argv.indexOf("--reviewer");
+      const name = rAt > 0 ? argv.splice(rAt, 2)[1] || "" : null;
+      if (name !== null && !/^[a-z\d][a-z\d-]*$/i.test(name)) die("--reviewer needs the name of a GitHub account");
       const sel = pickModel(models.discover({ meta: true }), argv, cfg.lastModel);
       if (sel.error) die(sel.error);
       if (!sel.model) die("no models found");
@@ -2975,12 +2978,22 @@ async function main() {
       if (!token) die("not signed in to GitHub: run gh auth login, or set GH_TOKEN");
       const api = github.client(token);
       const conn = await github.connect(api, repos).catch((e) => die(e.message));
+      let reviewer = null;
+      if (name) {
+        if (conn.me.login.toLowerCase() === name.toLowerCase()) die(`${name} is the account in use, and the reviewer has to be another one: run gh auth switch to go back to your own`);
+        const own = process.env.ARCFLARE_REVIEWER_TOKEN || github.findToken(name);
+        if (!own) die(`no sign-in for ${name}: set ARCFLARE_REVIEWER_TOKEN to a token of that account, or run gh auth login with it and then gh auth switch`);
+        const as = github.client(own);
+        reviewer = { api: as, me: (await as("/user").catch((e) => die(e.message))).data };
+        if (reviewer.me.login.toLowerCase() !== name.toLowerCase()) die(`GitHub says that the sign-in for ${name} belongs to ${reviewer.me.login}`);
+      }
       const log = (t) => console.log(`  ${c.dim(new Date().toLocaleTimeString())} ${t.replace(/[\x00-\x1f\x7f-\x9f]/g, " ")}`);
       console.log(`  ${c.green(ui.sym.ok)} waiting for comments by ${c.accent(conn.me.login)} that start with ${c.accent("/arc")} on ${repos.join(", ")}`);
+      if (reviewer) console.log(`  ${c.green(ui.sym.ok)} and for your review requests to ${c.accent(reviewer.me.login)}`);
       console.log(`  ${c.dim(`${displayName(sel.model)} loads at the first question. It can only answer, not change anything. Ctrl-C stops.`)}`);
       if (conn.open.length) console.log(`  ${c.accent(ui.sym.warn)} anyone can read the answers on ${conn.open.join(", ")}`);
       await github.watch({
-        ...conn, api, repos, log, model: displayName(sel.model),
+        ...conn, api, repos, reviewer, log, model: displayName(sel.model),
         ask: async ({ system, build }) => {
           const { port, id, ctx } = await loadQuietly(cfg, sel.model, log);
           const nCtx = ctx || await engine.servedContext(port, id) || 4096;

@@ -111,6 +111,10 @@ on public repositories, where a pull request from a stranger could run code on y
 - A pull request can hold text that steers the model. The model has no tools, so the worst it can do is a wrong answer
   posted under your name. In an answer, `@name` is broken up so that it mentions nobody and starts no bot, pictures are
   not loaded, a link shows where it goes, and the first line is always ours, so an answer is never a command to another bot.
+- With `--reviewer`, a second account posts reviews when you pick it under "Request reviews". Only requests by your own
+  account count. A review always has the kind `COMMENT`: it never approves or blocks. The token of that account can often
+  change code, because GitHub gives that to everyone invited to a personal repository. Give it the smallest scope, keep it
+  like a password, and delete it on GitHub when you stop using it.
 - Errors are shown in the terminal and not posted, because they can hold paths of your computer.
 
 ## Recommendations
