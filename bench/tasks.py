@@ -297,15 +297,12 @@ def exact_tasks(r):
             want = "\n".join(f"{i}) {x[::-1]}" for i, x in enumerate(w[:5], 1))
             p = (f"Write each of these words backwards, one per line, in the given order, numbered like \"1) \": {', '.join(w[:5])}.")
         elif k == 2:
-            ages = [r.randint(18, 80) for _ in range(4)]
+            ages = r.sample(range(18, 80), 4)
             o = sorted(zip(ages, w[:4]))
             want = {"count": 4, "oldest": o[-1][1], "names": [x for _, x in o]}
-            ok = len(set(ages)) == 4
-            if not ok:
-                want["oldest"] = max(zip(ages, w[:4]))[1]
             p = ("Four boats have these ages in years: " + ", ".join(f"{b} {a}" for a, b in zip(ages, w[:4])) +
                  ". Reply with a JSON object with the keys count (a number), oldest (a name) and names (all names from youngest to "
-                 "oldest" + ("" if ok else ", equal ages in alphabetical order") + "), in that order. No code block.")
+                 "oldest), in that order. No code block.")
         elif k == 3:
             keep = [x for x in w if len(x) == 5]
             want = ",".join(keep) + f";{len(keep)}"

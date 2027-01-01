@@ -70,7 +70,7 @@ def run(src, name, inputs):
             got = json.loads(p.stdout)
         except (subprocess.TimeoutExpired, ValueError):
             return None
-    return got if len(got) == len(inputs) and all(x[0] == "ok" for x in got) else None
+    return got if p.returncode == 0 and len(got) == len(inputs) and all(x[0] == "ok" for x in got) else None
 
 
 _ref = {}
