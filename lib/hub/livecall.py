@@ -216,6 +216,7 @@ class Player:
     def nod(self, text):
         """True for an "okay" while the voice still talks: nothing to stop for, unless it answers the question just asked."""
         with self.lock:
+            self._played(time.monotonic())
             left = list(dict.fromkeys([x[1] for x in self.sent] + [x[0] for x in self.q]))
         if not left or len(left) == 1 and left[0].endswith("?"):
             return False
