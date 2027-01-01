@@ -57,6 +57,7 @@ public class CallActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT); // as phone apps do; CallCamera counts on it
         call = LiveCall.current;
+        if (call == null) { call = LiveCall.made; LiveCall.made = null; }
         if (call == null) { finish(); return; }
 
         LinearLayout box = column();
@@ -190,7 +191,7 @@ public class CallActivity extends Activity {
             if (camera != null) { cameraOff(); return; } // comes back here
             if (LiveCallService.mayHear(this)) status.setText("Call ended: " + call.why);
             for (CallViews.Round b : new CallViews.Round[] { yes, no, mute, speaker, video, flip }) b.setVisibility(View.INVISIBLE);
-            main.postDelayed(this::finish, 2500);
+            main.postDelayed(this::finish, call.answeredAt == 0 && call.dialed ? 6000 : 2500); // why it failed takes longer to read
             return;
         }
         yes.setVisibility(up ? View.GONE : View.VISIBLE);
@@ -205,7 +206,7 @@ public class CallActivity extends Activity {
         if (up && call.dialing) status.setText("Calling your computer");
         else if (up) {
             long s = (SystemClock.elapsedRealtime() - call.answeredAt) / 1000;
-            status.setText(String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60) + (note.isEmpty() ? call.muted ? "   Muted" : "" : "\n" + note));
+            status.setText(String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60) + (call.muted ? "   Muted" : "") + (call.weak() ? "\nWeak connection" : note.isEmpty() ? "" : "\n" + note));
             main.postDelayed(tick, 1000);
         } else status.setText(call.emergency ? "Emergency call from your computer" : "Your computer is calling");
     }

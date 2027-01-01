@@ -37,8 +37,8 @@ final class CallLine {
     }
 
     private static final int MAX = 64 * 1024;
-    private static final int SILENT_MS = 25_000; // the computer answers a ping every PING_MS, so longer means it is gone
-    private static final int PING_MS = 8_000;
+    private static final int SILENT_MS = 7_000; // the computer answers a ping every PING_MS, so longer means the line is dead
+    private static final int PING_MS = 2_000;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final Socket socket;
@@ -47,6 +47,7 @@ final class CallLine {
     private final SecretKeySpec up, down;
     private long sent, received;
     private volatile boolean closed;
+    private volatile long heard = System.nanoTime();
 
     /** Connects and agrees on the keys. Throws when the address does not answer in time. */
     CallLine(String url, byte[] key, int timeoutMs) throws IOException, GeneralSecurityException {
@@ -125,6 +126,11 @@ final class CallLine {
         }
     }
 
+    /** How long nothing came from the computer, not even the answer to a ping. */
+    long silentMs() { return (System.nanoTime() - heard) / 1_000_000; }
+
+    boolean isClosed() { return closed; }
+
     void close() {
         closed = true;
         try { socket.close(); } catch (IOException e) { /* closed already */ }
@@ -150,6 +156,7 @@ final class CallLine {
             if ((b1 & 127) == 127) throw new IOException("too long");
             byte[] d = new byte[len];
             in.readFully(d);
+            heard = System.nanoTime();
             if (op == 2) return d;
             if (op == 8) return null;
             if (op == 9) frame(10, d);

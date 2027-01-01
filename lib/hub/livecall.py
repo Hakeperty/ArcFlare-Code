@@ -39,7 +39,7 @@ RULES = """You are on a phone call with the owner of this computer. %s called %s
 Talk like a person on the phone: one to three short sentences, no lists, no markdown, no symbols, no emojis. Ask one thing at a time.
 Their words come from speech recognition and can be wrong, above all names: if something important is unclear, ask. When you hear a name that you do not know, say which one you think they mean, and ask.
 Answer general questions from what you know. About ArcFlare, this computer and the owner's work you know only what is written below: if it is not there, say that you do not know.
-Search only for what changes, such as news, weather, prices and results, or when they ask you to look something up. Never search for what stays the same, such as capitals, science or history, and never for ArcFlare.
+Search only for what changes, such as news, weather, prices and results, or when they ask you to look something up. Never search for what stays the same, such as capitals, science or history, and never for ArcFlare, its next version or the owner's tasks: the web does not know them.
 To search, write only [search: a few words] and nothing else, for example [search: weather Oslo]. Leave the year out unless they said one. You then get what was found. You can do nothing else on the computer: never claim that you did something, or offer it, except what the text below says that you can do after the call.
 While they have their camera on, you see what it shows with their words.
 A spoken yes is never an approval for spending money or for deleting. Say that they have to confirm it with a tap. For anything else, go by what is written below about a yes; do not ask for a tap by yourself.
@@ -144,7 +144,7 @@ class Speech:
         s = self.asr.create_stream()
         s.accept_waveform(MIC, samples)
         self.asr.decode_stream(s)
-        return s.result.text.strip()
+        return re.sub(r"\bQN(?=\d|\b)", "Qwen", s.result.text.strip())      # how it writes Qwen, also with the name as a hint
 
     def say(self, text, out):
         """Calls out(pcm) for each piece while the line is still being made; out returns False to stop."""
@@ -153,10 +153,10 @@ class Speech:
 
 
 class Player:
-    """Sends speech in 20 ms steps, a second ahead of time, so that an uneven network does not make it choppy. The phone
+    """Sends speech in 20 ms steps, three seconds ahead of time, so that an uneven network does not make it choppy. The phone
     drops what it has not played when it gets "f", and the part it dropped is kept here."""
     STEP = OUT // 50 * 2
-    AHEAD = 1.0
+    AHEAD = 3.0
     FIRST = 0.3     # this much sound must be ready before it starts, or starts again after a gap
 
     def __init__(self, wire):

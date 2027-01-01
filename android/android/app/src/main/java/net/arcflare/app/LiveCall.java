@@ -37,10 +37,13 @@ final class LiveCall implements CallLine.Listener {
     static final String DECLINED = "declined";
     static final int RINGING = 0, TALKING = 1, ENDED = 2;
     private static final int MIC_RATE = 16000, VOICE_RATE = 24000;
-    private static final int LOST_MS = 14_000; // the computer waits 15 s for a phone that changes networks
+    private static final int LOST_MS = 30_000; // the computer waits 35 s for a phone that lost the line
+    private static final int WEAK_MS = 3_000;
 
     /** The call that rings or is under way, or null. */
     static volatile LiveCall current;
+    /** The newest call that the person made: when it ends before its screen is there, the screen says why. */
+    static volatile LiveCall made;
 
     /** The person called the computer, and not the other way round. */
     final boolean dialed;
@@ -61,7 +64,9 @@ final class LiveCall implements CallLine.Listener {
     private final String[] urls;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final LinkedBlockingQueue<byte[]> voice = new LinkedBlockingQueue<>();
+    private final LinkedBlockingQueue<byte[]> mic = new LinkedBlockingQueue<>(500); // 10 s, for a line that is away
     private volatile CallLine line;
+    private volatile int got; // messages with the computer's voice: after a break it goes on from here
     private volatile Runnable changed;
     private volatile boolean flush;
     private volatile float loud;
@@ -100,14 +105,14 @@ final class LiveCall implements CallLine.Listener {
         LiveCall c = new LiveCall(ctx, key, new JSONObject(CallLine.openPush(key, data)), true);
         synchronized (LiveCall.class) {
             if (current != null) throw new IllegalStateException("There is a call already.");
-            current = c;
+            current = made = c;
         }
         c.state = TALKING; // the microphone is on from the start, as in any call one makes
         try {
             ctx.startForegroundService(new Intent(ctx, LiveCallService.class));
         } catch (RuntimeException e) {
             c.finish("Android did not allow the call");
-            return;
+            throw new IllegalStateException("Android did not allow the call.");
         }
         new Thread(() -> { if (!c.connect()) c.finish("the computer could not be reached"); }, "arcflare-call-dial").start();
     }
@@ -130,9 +135,9 @@ final class LiveCall implements CallLine.Listener {
             try {
                 // The home network answers at once or not at all.
                 CallLine l = new CallLine(u, key, u.startsWith("ws:") ? 1500 : 8000);
-                line = l;
-                if (state == ENDED) { l.close(); return true; }
-                l.send('j', say(state == TALKING ? "answer" : "ringing"));
+                l.send('j', state == TALKING ? ("{\"t\":\"answer\",\"got\":" + got + "}").getBytes(StandardCharsets.UTF_8) : say("ringing"));
+                line = l; // the microphone goes on here, after the computer knows who it is
+                if (state == ENDED) { l.send('j', say("end")); l.close(); return true; }
                 l.listen(this);
                 return true;
             } catch (IOException | GeneralSecurityException | RuntimeException e) { /* the next address */ }
@@ -146,6 +151,7 @@ final class LiveCall implements CallLine.Listener {
 
     @Override
     public void message(char type, byte[] data) {
+        if (type == 'a' || type == 'f') got++;
         if (type == 'a' && state == TALKING) voice.add(data);
         else if (type == 'f') { voice.clear(); flush = true; }
         else if (type == 'j') {
@@ -175,6 +181,12 @@ final class LiveCall implements CallLine.Listener {
             try { CallLine l = line; if (l != null) l.send('j', say(t)); } catch (IOException e) { /* closed() sees to it */ }
             then.run();
         }, "arcflare-call-say").start();
+    }
+
+    /** Nothing arrives from the computer, or the line is being made again. */
+    boolean weak() {
+        CallLine l = line;
+        return state == TALKING && !dialing && l != null && (l.isClosed() || l.silentMs() > WEAK_MS);
     }
 
     // ---- what the person does ----
@@ -223,6 +235,7 @@ final class LiveCall implements CallLine.Listener {
     /** LiveCallService calls this once, when the call is answered and the microphone may be used. */
     void startSound() {
         new Thread(this::hear, "arcflare-call-mic").start();
+        new Thread(this::sendMic, "arcflare-call-send").start();
         new Thread(this::speak, "arcflare-call-voice").start();
     }
 
@@ -246,14 +259,27 @@ final class LiveCall implements CallLine.Listener {
                 int n = rec.read(b, 0, b.length);
                 if (n <= 0) { finish("the microphone stopped"); return; }
                 if (muted) Arrays.fill(b, (byte) 0);
-                CallLine l = line;
-                try { if (l != null) l.send('a', n == b.length ? b : Arrays.copyOf(b, n & ~1)); } catch (IOException e) { /* closed() connects again */ }
+                byte[] piece = Arrays.copyOf(b, n & ~1);
+                while (!mic.offer(piece)) mic.poll(); // the oldest goes when the line is away for long
             }
         } catch (RuntimeException e) { // no permission, or another app holds it
             finish("the microphone could not be used");
         } finally {
             if (rec != null) rec.release();
         }
+    }
+
+    private void sendMic() {
+        byte[] b = null;
+        try {
+            while (state == TALKING) {
+                if (b == null) b = mic.poll(50, TimeUnit.MILLISECONDS);
+                CallLine l = line;
+                if (b == null) continue;
+                if (l == null || l.isClosed()) { Thread.sleep(50); continue; }
+                try { l.send('a', b); b = null; } catch (IOException e) { l.close(); } // closed() connects again, and this piece goes first
+            }
+        } catch (InterruptedException e) { /* the call is over */ }
     }
 
     /** How loud the computer's voice is now, 0 to 1, for the screen. */

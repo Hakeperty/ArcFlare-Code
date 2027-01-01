@@ -131,6 +131,31 @@ test("decline, hang up, no answer and a lost connection each end the call with t
   assert.strictEqual((await ended(x.id)).why, "the connection to the phone was lost");
 });
 
+test("a phone that lost the line gets the voice it missed, and can call again at once", async (t) => {
+  const { phone, live, ring } = await setup(t, { lostMs: 5000 });
+  const { push } = await ring();
+  const heard = [], on = (type, data) => { if (type !== "j") heard.push(type + data); };
+  const c = connect(push.urls[0], phone.key, on);
+  await c.open; c.say("answer");
+  while (!heard.length) await later(10);
+  assert.deepStrictEqual(heard, ["ahello!"]);
+  c.ws.close(); await c.closed;
+  while (live.call.sockets.size) await later(10);
+  live._fromWorker(live.call, "a", Buffer.from("old"));
+  live._fromWorker(live.call, "f", Buffer.alloc(0));
+  live._fromWorker(live.call, "a", Buffer.from("missed"));
+  const back = connect(push.urls[0], phone.key, on);
+  await back.open; back.send("j", JSON.stringify({ t: "answer", got: 1 }));
+  while (!heard.includes("amissed")) await later(10);
+  assert.deepStrictEqual(heard, ["ahello!", "f", "amissed"]);
+  assert.throws(() => live.dial("dev1"), /already in a call/);
+  back.ws.close(); await back.closed;
+  while (live.call.sockets.size) await later(10);
+  const id = live.call.id;
+  live.dial("dev1");
+  assert.notStrictEqual(live.call.id, id);
+});
+
 test("what call-about.txt says goes to the model in every call, and the talk says who called", async (t) => {
   const { live, phone, d, ring, ended } = await setup(t);
   fs.writeFileSync(path.join(d, "call-about.txt"), "You take tasks." + "x".repeat(9000));
@@ -248,7 +273,7 @@ test("a phone that removed the app is forgotten, and the call says that it could
   assert.deepStrictEqual(live.phones(), {});
 });
 
-test("the voice is sent a second ahead, and what the phone dropped is said again after a noise", { skip: spawnSync("python3", ["-V"]).status !== 0 }, () => {
+test("the voice is sent ahead of time, and what the phone dropped is said again after a noise", { skip: spawnSync("python3", ["-V"]).status !== 0 }, () => {
   const r = spawnSync("python3", ["-B", "-c", `
 import sys, types, time
 sys.modules["numpy"] = types.ModuleType("numpy"); sys.path.insert(0, sys.argv[1])
@@ -257,6 +282,7 @@ got = []
 class Wire:
     def send(self, kind, data=b""): got.append((kind, data))
 ms = lambda: sum(len(d) for k, d in got if k == "a") / 48
+livecall.Player.AHEAD = 1.0
 p = livecall.Player(Wire())
 p.put(0, "one", bytes(48000)); p.put(0, "two", bytes(48000))
 p.paused = False
