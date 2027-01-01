@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+"use strict";
+// A whole real call with the real voice (arcflare phone call setup first): a pretend phone and person, a pretend model.
+// The person listens, asks for a long story, interrupts it, asks something else and says goodbye.
+//   node scripts/livecall-e2e.js
+const assert = require("node:assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const http = require("http");
+const { execFileSync } = require("child_process");
+const { LiveCalls, worker } = require("../lib/hub/livecall");
+const { fakePhone, connect } = require("../test/_livecall-phone");
+
+const LONG = "Sure. " + ["one", "two", "three", "four", "five", "six"].map((n) => `This is sentence number ${n}, and it keeps going for quite a while.`).join(" ");
+const LINES = ["Yes, tell me everything about it.", "Stop. Which version is it?", "Okay, thank you, bye bye."];
+const MAKE = `
+import sys, types, numpy as np
+sys.path.insert(0, sys.argv[1]); import livecall, json
+s = livecall.Speech(sys.argv[2], 4)
+for i, line in enumerate(sys.argv[4:]):
+    b = []; s.say(line, lambda p: b.append(p) or True)
+    a = np.frombuffer(b"".join(b), np.int16).astype(np.float32); t = np.arange(0, len(a), 1.5)
+    np.interp(t, np.arange(len(a)), a).astype(np.int16).tofile(sys.argv[3] + "/%d.pcm" % i)
+`;
+const later = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-e2e-")), w = worker();
+  execFileSync(w.cmd, ["-c", MAKE, path.join(__dirname, "..", "lib", "hub"), w.config.models, dir, ...LINES], { stdio: ["ignore", "ignore", "pipe"] });
+  const lines = LINES.map((_, i) => fs.readFileSync(path.join(dir, i + ".pcm")));
+  const asked = [];
+  const brain = http.createServer((req, res) => {
+    let b = "";
+    req.on("data", (d) => { b += d; }).on("end", async () => {
+      b = JSON.parse(b);
+      const last = b.messages.at(-1).content.toLowerCase();
+      if (b.max_tokens > 1) asked.push(b.messages);
+      for (const word of (/bye/.test(last) ? "Okay, goodbye. [hang up]" : /^stop\W*$/.test(last) ? "Okay." : /version/.test(last) ? "It is version 1.13.1, and one test fails." : LONG).split(" ")) {
+        res.write("data: " + JSON.stringify({ choices: [{ delta: { content: word + " " } }] }) + "\n\n");
+        await later(10);
+      }
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  const server = http.createServer();
+  for (const s of [brain, server]) await new Promise((r) => s.listen(0, "127.0.0.1", r));
+  const phone = fakePhone();
+  const live = new LiveCalls({ dir, urls: () => [`ws://127.0.0.1:${server.address().port}`], worker, brain: async () => ({ brain: `http://127.0.0.1:${brain.address().port}/v1` }), fetchImpl: phone.fetchImpl });
+  server.on("upgrade", (q, s, h) => live.upgrade(q, s, h));
+  live.register("dev1", { token: phone.token, key: phone.key.toString("base64") });
+
+  const t0 = Date.now(), next = phone.nextPush();
+  const { id } = await live.start({ say: "Hi, the desktop release is ready. Do you have a minute?", context: "The release is waiting." });
+  const push = await next;
+  console.log(`it rings after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+
+  // The phone: plays what arrives in real time, and sends its microphone every 20 ms.
+  let queued = 0, last = Date.now(), lastSound = 0, flushed = 0;
+  const now = () => { const t = Date.now(); queued = Math.max(0, queued - (t - last) * 48); last = t; if (queued > 0) lastSound = t; return t; };
+  const c = connect(push.urls[0], phone.key, (type, data) => { now(); if (type === "a") { queued += data.length; lastSound = Date.now(); } if (type === "f") { queued = 0; flushed ||= Date.now(); } });
+  await c.open;
+  c.say("ringing");
+  c.say("answer");
+  let mic = Buffer.alloc(0), at = Date.now();
+  const tick = setInterval(() => {
+    now();
+    for (; at < Date.now(); at += 20) { const f = Buffer.alloc(640); mic.copy(f, 0, 0, 640); mic = mic.subarray(640); if (c.ws.readyState === 1) c.send("a", f); }
+  }, 10);
+  const quiet = async () => { await later(500); while (Date.now() - lastSound < 1000) await later(20); };
+  const say = async (i) => { const from = Date.now(); mic = lines[i]; while (mic.length) await later(5); return { from, to: Date.now() }; };
+  const answer = async (since) => { while (lastSound < since + 50) await later(5); return ((Date.now() - since) / 1000).toFixed(2); };
+
+  await quiet();
+  let s = await say(0);
+  console.log(`first answer ${await answer(s.to)} s after they stopped talking`);
+  await later(4000);
+  flushed = 0;
+  s = await say(1);
+  const stop = (flushed - s.from) / 1000;
+  console.log(`quiet ${stop.toFixed(2)} s after they began to interrupt`);
+  console.log(`second answer ${await answer(s.to)} s after they stopped talking`);
+  await quiet();
+  await say(2);
+  let r; do r = await live.wait(id, r ? r.version : -1, 20_000); while (!r.done);
+  clearInterval(tick);
+  for (const t of r.turns) console.log(`  ${t.who}: ${t.text}`);
+  console.log(`  ${r.status}: ${r.why}`);
+  const said = r.turns.filter((t) => t.who === "agent").map((t) => t.text).join(" ");
+  assert.deepStrictEqual([r.status, r.why], ["ended", "the talk was finished"]);
+  assert.ok(flushed && stop < 1, "it stops when it is interrupted");
+  assert.ok(/1\.13\.1/.test(said) && !said.includes("number six"), "only what was said out loud is in the transcript");
+  assert.ok(asked.length >= 3 && !JSON.stringify(asked[1]).includes("number six"), "the model is told only what was said out loud");
+  console.log("ok");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

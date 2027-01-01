@@ -898,6 +898,15 @@ three as servers an owner can switch on, and a fourth, `arcflare-phone` (the `ph
 phone and the agents started from it can ring, notify or ask you without editing
 `mcp.json`. The phone tools are limited to 3 calls a minute from the phone's AI.
 
+**Real calls.** `arcflare phone call "The tests fail on main, shall I look into it?"` rings the phone like any call, also
+when the app is closed and away from home, and the local model talks with you: answer, interrupt it, hang up. Set it up
+once with `arcflare phone call setup` (about 950 MB on disk: speech models that run on the processor, so the graphics card stays
+with your model; `--brain http://127.0.0.1:<port>/v1` uses another model server on this computer), restart the hub, then
+switch on **Calls from your computer** in the app under Tools. `--context <file>` tells the model what the call is about,
+`--urgent` also rings outside the hours you set, `--json` prints what was said. A spoken yes never approves a command.
+Google's push service wakes the app and gets only an encrypted blob through arcflare.net; the talk goes encrypted between
+the phone and your computer. Needs Google Play services on the phone.
+
 **The web tools** reach the public internet only: an address on this machine or this
 network is refused, at every redirect. `web_fetch` returns headings, paragraphs, lists
 and code, with links numbered, in parts for a long page. Set `ARCFLARE_SEARCH_URL` to a

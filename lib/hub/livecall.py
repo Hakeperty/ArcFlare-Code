@@ -1,0 +1,278 @@
+"""The voice of a real phone call (lib/hub/livecall.js starts one per call): hears, thinks and talks until one side hangs up.
+
+  the phone's microphone -> Silero VAD -> Parakeet -> the local model (OpenAI API, streamed) -> Pocket TTS -> the phone
+
+Speech runs on the processor; only the model behind "brain" uses the graphics card. It stops talking as soon as the
+person speaks, and the model is told only the sentences that were said out loud.
+
+stdin and stdout carry messages: one byte of type, four bytes of length (big endian), the data.
+  in:  c config (JSON, first), g the person picked up, a their voice (16 kHz, 16-bit mono)
+  out: r ready (the first line is made), a speech (24 kHz, 16-bit mono, sent as it is played), f drop what is not played yet,
+       t a turn (JSON {who, text}), h hang up (JSON {why})
+"""
+import json
+import os
+import re
+import struct
+import sys
+import threading
+import time
+import urllib.request
+import wave
+
+import numpy as np
+
+MIC, OUT = 16000, 24000     # what the recogniser wants, what the voice makes
+QUIET_S = 45
+HANG = "[hang up]"
+RULES = """You are on a phone call with the owner of this computer. You called them. Everything you write is read out loud.
+Talk like a person on the phone: one to three short sentences, no lists, no markdown, no symbols, no emojis. Ask one thing at a time.
+Their words come from speech recognition and can be wrong: if something important is unclear, ask.
+You only know what is written below. If you do not know something, say so. Never claim that you did something.
+A spoken yes is never an approval for a release, for spending money or for deleting. Say that they have to confirm it with a tap.
+When the talk is finished or they say goodbye, say a short goodbye and end with """ + HANG
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+def sentences(pieces):
+    """Cuts streamed text into what is said in one go: a sentence, or at a comma when it gets long. The first piece is kept
+    short, because the voice makes a piece whole before any of it is heard. A dot inside a number or a version ends nothing."""
+    buf, least = "", 12
+    for p in pieces:
+        buf += p
+        while True:
+            m = re.search(r"[.!?][\"')]*\s+|\n+|(?<=.{%d})[,;:]\s+" % least, buf)
+            if not m:
+                break
+            s, buf = buf[:m.end()].strip(), buf[m.end():]
+            if s:
+                yield s
+                least = 50
+    if buf.strip():
+        yield buf.strip()
+
+
+class Wire:
+    def __init__(self):
+        self.i, self.o, self.lock = sys.stdin.buffer, sys.stdout.buffer, threading.Lock()
+        sys.stdout = sys.stderr     # a library that prints must not land between the messages
+
+    def send(self, kind, data=b""):
+        if not isinstance(data, bytes):
+            data = json.dumps(data).encode()
+        with self.lock:
+            self.o.write(kind.encode() + struct.pack(">I", len(data)) + data)
+            self.o.flush()
+
+    def read(self):
+        h = self.i.read(5)
+        if len(h) < 5:
+            return None, b""
+        return chr(h[0]), self.i.read(struct.unpack(">I", h[1:])[0])
+
+
+class Speech:
+    def __init__(self, models, threads):
+        import sherpa_onnx as so
+        p = os.path.join(models, "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8", "")
+        q = os.path.join(models, "sherpa-onnx-pocket-tts-int8-2026-01-26", "")
+        self.asr = so.OfflineRecognizer.from_transducer(p + "encoder.int8.onnx", p + "decoder.int8.onnx", p + "joiner.int8.onnx",
+                                                        p + "tokens.txt", num_threads=threads, model_type="nemo_transducer")
+        self.tts = so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(num_threads=threads, pocket=so.OfflineTtsPocketModelConfig(
+            lm_flow=q + "lm_flow.int8.onnx", lm_main=q + "lm_main.int8.onnx", encoder=q + "encoder.onnx", decoder=q + "decoder.int8.onnx",
+            text_conditioner=q + "text_conditioner.onnx", vocab_json=q + "vocab.json", token_scores_json=q + "token_scores.json"))))
+        v = so.VadModelConfig()
+        v.silero_vad.model = os.path.join(models, "silero_vad.onnx")
+        v.silero_vad.threshold = 0.5
+        v.silero_vad.min_silence_duration = 0.6     # a pause this long ends their turn
+        v.silero_vad.min_speech_duration = 0.1      # short, so that "stop" counts; a noise without words is ignored later
+        v.silero_vad.max_speech_duration = 30
+        v.sample_rate = MIC
+        self.vad = so.VoiceActivityDetector(v, buffer_size_in_seconds=60)
+        with wave.open(q + "test_wavs/bria.wav") as w:     # the voice to speak with: ten seconds of it are enough
+            a = np.frombuffer(w.readframes(w.getframerate() * 10), np.int16).reshape(-1, w.getnchannels())[:, 0]
+            self.ref = so.GenerationConfig()
+            self.ref.reference_audio, self.ref.reference_sample_rate, self.ref.num_steps = a.astype(np.float32) / 32768, w.getframerate(), 2
+
+    def hear(self, samples):
+        s = self.asr.create_stream()
+        s.accept_waveform(MIC, samples)
+        self.asr.decode_stream(s)
+        return s.result.text.strip()
+
+    def say(self, text, out):
+        """Calls out(pcm) for each piece while the line is still being made; out returns False to stop."""
+        self.tts.generate(text, self.ref, lambda a, _: 1 if out((np.clip(a, -1, 1) * 32767).astype(np.int16).tobytes()) else 0)
+
+
+class Player:
+    """Sends speech in 20 ms steps, a little ahead of time, so that it can stop almost at once."""
+    STEP = OUT // 50 * 2
+    AHEAD = 0.1
+
+    def __init__(self, wire):
+        self.wire, self.lock = wire, threading.Lock()
+        self.q, self.spoken, self.paused, self.turn, self.at = [], [], True, 0, time.monotonic()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def put(self, turn, text, pcm):
+        with self.lock:
+            if turn != self.turn:
+                return False
+            if self.q and self.q[-1][0] == text:
+                self.q[-1][1] += pcm
+            else:
+                self.q.append([text, bytearray(pcm)])
+            return True
+
+    def pause(self):
+        with self.lock:
+            if self.paused:
+                return
+            self.paused = True
+        self.wire.send("f")
+
+    def new_turn(self):
+        """Forgets what is not said yet. Returns the new turn's number and the sentences that were at least begun."""
+        with self.lock:
+            said, self.spoken, self.q, self.paused = self.spoken, [], [], False
+            self.turn += 1
+            return self.turn, said
+
+    def busy(self):
+        with self.lock:
+            return bool(self.q)
+
+    def _run(self):
+        t = time.monotonic()
+        while True:
+            out = b""
+            with self.lock:
+                if self.q and not self.paused:
+                    text, pcm = self.q[0]
+                    if not self.spoken or self.spoken[-1] != text:
+                        self.spoken.append(text)
+                    out = bytes(pcm[:self.STEP])
+                    del pcm[:self.STEP]
+                    if not pcm:
+                        self.q.pop(0)
+                    self.at = time.monotonic()
+            if out:
+                self.wire.send("a", out)
+            t = max(t + 0.02, time.monotonic() - self.AHEAD)
+            time.sleep(max(0, t - time.monotonic()))
+
+
+class Call:
+    def __init__(self, wire, cfg):
+        self.wire, self.cfg, self.talk = wire, cfg, []
+        self.sp, self.pl = Speech(cfg["models"], cfg.get("threads") or 4), Player(wire)
+
+    def ask(self, warm=False):
+        """The model's answer as it is written. warm: only reads the instructions in, so that the first answer comes fast."""
+        about = self.cfg.get("context")
+        msgs = [{"role": "system", "content": RULES + ("\n\nWhat this call is about:\n" + about if about else "")},
+                {"role": "user", "content": "(They picked up the phone.)"}]
+        for t in self.talk + ([{"who": "agent", "text": self.cfg["say"]}] if warm else []):
+            role = "assistant" if t["who"] == "agent" else "user"
+            if msgs[-1]["role"] == role:
+                msgs[-1]["content"] += " " + t["text"]
+            else:
+                msgs.append({"role": role, "content": t["text"]})
+        body = {"messages": msgs, "stream": True, "max_tokens": 1 if warm else 300, "temperature": 0.6, "chat_template_kwargs": {"enable_thinking": False}}
+        if self.cfg.get("model"):
+            body["model"] = self.cfg["model"]
+        r = urllib.request.Request(self.cfg["brain"] + "/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        with urllib.request.urlopen(r, timeout=60) as f:
+            for line in f:
+                if line.startswith(b"data: {"):
+                    c = (json.loads(line[6:]).get("choices") or [{}])[0]
+                    t = (c.get("delta") or {}).get("content")
+                    if t:
+                        yield t
+
+    def warm(self):
+        try:
+            list(self.ask(warm=True))
+        except Exception as e:
+            log("the model did not answer:", e)
+
+    def note(self, who, text):
+        self.talk.append({"who": who, "text": text})
+        self.wire.send("t", self.talk[-1])
+
+    def speak(self, turn, pieces):
+        """Says the sentences one by one, for as long as this turn lasts."""
+        bye = False
+        try:
+            for s in sentences(pieces):
+                bye = bye or HANG in s
+                s = re.sub(r"[*_#`]", "", s.replace(HANG, "")).strip()
+                if re.search(r"\w", s):
+                    self.sp.say(s, lambda pcm: self.pl.put(turn, s, pcm))
+                if turn != self.pl.turn:
+                    return
+        except Exception as e:      # the model is down: say so; the person's words are kept with the call
+            log("the model did not answer:", e)
+            s = "Sorry, I can't think right now, but I wrote down what you said."
+            self.sp.say(s, lambda pcm: self.pl.put(turn, s, pcm))
+        while bye and turn == self.pl.turn:
+            if not self.pl.busy():
+                time.sleep(0.8)     # the last word is still on its way to the phone
+                if turn == self.pl.turn:
+                    self.hang("the talk was finished")
+                return
+            time.sleep(0.05)
+
+    def hang(self, why):
+        for s in self.pl.new_turn()[1]:
+            self.note("agent", s)
+        self.wire.send("h", {"why": why})
+
+    def heard(self, samples):
+        text = self.sp.hear(samples)
+        if not re.search(r"\w", text):
+            self.pl.paused = False      # a cough or a noise: go on where the voice stopped
+            return
+        turn, said = self.pl.new_turn()
+        for s in said:
+            self.note("agent", s)
+        self.note("user", text)
+        threading.Thread(target=self.speak, args=(turn, self.ask()), daemon=True).start()
+
+    def run(self):
+        self.speak(0, iter([self.cfg["say"]]))      # made before it rings, said when they pick up
+        self.wire.send("r")
+        threading.Thread(target=self.warm, daemon=True).start()
+        up, buf, quiet = False, b"", 0
+        while True:
+            kind, d = self.wire.read()
+            if kind is None:
+                return
+            if kind == "g" and not up:
+                up, quiet, self.pl.paused = True, time.monotonic(), False
+            if kind != "a" or not up:
+                continue
+            buf += d
+            while len(buf) >= 1024:
+                self.sp.vad.accept_waveform(np.frombuffer(buf[:1024], np.int16).astype(np.float32) / 32768)
+                buf = buf[1024:]
+                if self.sp.vad.is_speech_detected():
+                    quiet = time.monotonic()
+                    self.pl.pause()     # they speak: be quiet at once
+                while not self.sp.vad.empty():
+                    a = np.array(self.sp.vad.front.samples, dtype=np.float32)
+                    self.sp.vad.pop()
+                    self.heard(a)
+            if time.monotonic() - max(quiet, self.pl.at) > QUIET_S:
+                quiet = float("inf")
+                self.hang("nobody said anything for a while")
+
+
+if __name__ == "__main__":
+    wire = Wire()
+    _, first = wire.read()
+    Call(wire, json.loads(first)).run()

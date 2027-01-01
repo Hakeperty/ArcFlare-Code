@@ -1,0 +1,130 @@
+"use strict";
+// Real calls (lib/hub/livecall.js): who can ring, who can take a call, and what happens at each way it can end.
+// The voice is a stand-in here; scripts/livecall-e2e.js makes a whole call with the real one.
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const http = require("http");
+const crypto = require("crypto");
+const { LiveCalls } = require("../lib/hub/livecall");
+const { CallBox } = require("../lib/hub/calls");
+const { fakePhone, connect } = require("./_livecall-phone");
+
+const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "af-live-"));
+const later = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Says "r" at once; when picked up says one turn and some sound; echoes the sound it gets; "h" when it hears "bye".
+const VOICE = `
+const out = (t, d) => { const h = Buffer.alloc(5); h.write(t, 0, "latin1"); d = Buffer.from(d); h.writeUInt32BE(d.length, 1); process.stdout.write(Buffer.concat([h, d])); };
+let b = Buffer.alloc(0), cfg;
+process.stdin.on("data", (d) => { b = Buffer.concat([b, d]);
+  while (b.length >= 5 && b.length >= 5 + b.readUInt32BE(1)) { const t = String.fromCharCode(b[0]), n = b.readUInt32BE(1), m = b.subarray(5, 5 + n); b = b.subarray(5 + n);
+    if (t === "c") { cfg = JSON.parse(m); if (cfg.say === "crash") { console.error("no such model"); process.exit(3); } out("r", ""); }
+    if (t === "g") { out("t", JSON.stringify({ who: "agent", text: cfg.say + "|" + cfg.context + "|" + cfg.brain })); out("a", "hello!"); }
+    if (t === "a") { if (m.toString() === "bye!") out("h", JSON.stringify({ why: "the talk was finished" })); else { out("f", ""); out("a", m); } } } });`;
+
+async function setup(t, o = {}) {
+  const phone = fakePhone(), d = dir(), file = path.join(d, "voice.js");
+  fs.writeFileSync(file, VOICE);
+  const server = http.createServer();
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `ws://127.0.0.1:${server.address().port}`;
+  const live = new LiveCalls({ dir: d, urls: () => [base], worker: () => ({ cmd: process.execPath, args: [file], config: {} }), brain: async () => ({ brain: "B" }), fetchImpl: phone.fetchImpl, lostMs: 300, ...o });
+  server.on("upgrade", (q, s, h) => live.upgrade(q, s, h));
+  t.after(() => { live.close(); server.close(); });
+  live.register("dev1", { token: phone.token, key: phone.key.toString("base64") });
+  const ring = async (x = {}) => { const push = phone.nextPush(); const { id } = await live.start({ say: "Hi.", context: "why", ...x }); return { id, push: await push }; };
+  const ended = async (id) => { let c; do c = await live.wait(id, c ? c.version : -1, 5000); while (!c.done); return c; };
+  return { phone, live, d, base, ring, ended };
+}
+
+test("a call: the wake-up rings the phone, it answers, sound goes both ways, and the talk is kept", async (t) => {
+  const { phone, live, d, ring, ended } = await setup(t);
+  const { id, push } = await ring({ from: "Qwen" });
+  assert.deepStrictEqual([push.id, push.from, push.kind], [id, "Qwen", "check"]);
+  const heard = [];
+  const c = connect(push.urls[0], phone.key, (type, data) => heard.push(type + (type === "j" ? "" : data)));
+  await c.open;
+  c.say("ringing");
+  c.send("a", "too early!");
+  c.say("answer");
+  c.send("a", "abcd");
+  while (!heard.includes("aabcd")) await later(10);
+  assert.deepStrictEqual(heard.filter((x) => x !== "j"), ["ahello!", "f", "aabcd"], "nothing of the phone's sound is used before it answers");
+  assert.deepStrictEqual(c.got[0], { t: "ok", answered: false });
+  await assert.rejects(live.start({ say: "again" }), /already in a call/);
+  c.send("a", "bye!");
+  const r = await ended(id);
+  assert.deepStrictEqual([r.status, r.why, r.turns], ["ended", "the talk was finished", [{ who: "agent", text: "Hi.|why|B" }]]);
+  await c.closed;
+  assert.deepStrictEqual(c.got.at(-1), { t: "end", why: "the talk was finished" });
+  assert.deepStrictEqual(new CallBox({ dir: path.join(d, "calls") }).history().map((h) => [h.id, h.status, h.from]), [[id, "ended", "Qwen"]], "it is in the list of calls");
+});
+
+test("only a phone with the key gets in: another key, a replayed connection, a wrong call id and plain requests do not", async (t) => {
+  const { phone, live, base, ring } = await setup(t);
+  const { push } = await ring();
+  const wrong = connect(push.urls[0], crypto.randomBytes(32));
+  await wrong.open; wrong.say("answer"); await wrong.closed;
+  const other = connect(`${base}/api/live/${"0".repeat(16)}`, phone.key);
+  await other.closed;
+  // Everything a real phone sent, sent again.
+  const sent = [], c = connect(push.urls[0], phone.key), send = c.ws.send.bind(c.ws);
+  c.ws.send = (b) => { sent.push(Buffer.from(b)); send(b); };
+  await c.open; c.say("ringing"); c.say("answer");
+  while (live.call.status !== "talking") await later(10);
+  const again = new WebSocket(push.urls[0]);
+  const closed = new Promise((r) => again.addEventListener("close", r));
+  again.addEventListener("error", () => {});
+  again.addEventListener("message", () => { for (const b of sent) again.send(b); }, { once: true });
+  await closed;
+  assert.strictEqual(live.call.status, "talking", "the real call goes on");
+  assert.strictEqual(c.ws.readyState, WebSocket.OPEN);
+});
+
+test("decline, hang up, no answer and a lost connection each end the call with their reason", async (t) => {
+  const { phone, ring, ended } = await setup(t, { ringMs: 400 });
+  const take = async (...says) => { const { id, push } = await ring(); const c = connect(push.urls[0], phone.key); await c.open; for (const s of says) c.say(s); return { id, c, push }; };
+  let x = await take("ringing", "decline");
+  assert.deepStrictEqual([(await ended(x.id)).status], ["declined"]);
+  x = await take("answer", "end");
+  assert.strictEqual((await ended(x.id)).why, "the user hung up");
+  x = await take("ringing");
+  assert.deepStrictEqual([(await ended(x.id)).why], ["no answer"]);
+  const { id } = await ring();
+  assert.match((await ended(id)).why, /not reached/);
+  // Changing networks: it may come back and go on; if it does not, the call ends.
+  x = await take("answer");
+  while (!x.c.got.length) await later(10);
+  x.c.ws.close(); await x.c.closed;
+  const back = connect(x.push.urls[0], phone.key);
+  await back.open; back.say("ringing");
+  while (!back.got.length) await later(10);
+  assert.deepStrictEqual(back.got[0], { t: "ok", answered: true });
+  await later(400);
+  assert.strictEqual(back.ws.readyState, WebSocket.OPEN, "it is not cut off after it came back");
+  back.ws.close();
+  assert.strictEqual((await ended(x.id)).why, "the connection to the phone was lost");
+});
+
+test("it does not ring when muted, without a phone, for a phone that is no longer paired, or when the voice fails", async (t) => {
+  const { live, phone, ended } = await setup(t, { allows: () => ({ ring: false, why: "the user muted calls" }), paired: (d) => d !== "gone" });
+  await assert.rejects(live.start({ say: "x" }), /muted/);
+  const { id } = await live.start({ say: "crash", kind: "emergency" });
+  const r = await ended(id);
+  assert.deepStrictEqual([r.status, r.why, phone.pushes.length], ["failed", "the voice stopped: no such model", 0]);
+  live.forget("dev1");
+  live.register("gone", { token: phone.token, key: phone.key.toString("base64") });
+  await assert.rejects(live.start({ say: "x", kind: "emergency" }), /No phone takes calls/);
+  assert.throws(() => live.register("dev1", { token: phone.token, key: "c2hvcnQ=" }), /32 bytes/);
+});
+
+test("a phone that removed the app is forgotten, and the call says that it could not be sent", async (t) => {
+  const { live, ended, phone } = await setup(t);
+  live.register("dev1", { token: "an-old-token-that-is-gone", key: phone.key.toString("base64") });
+  const { id } = await live.start({ say: "x" });
+  assert.match((await ended(id)).why, /could not be sent/);
+  assert.deepStrictEqual(live.phones(), {});
+});
