@@ -301,6 +301,10 @@ end = time.monotonic() + 10
 while p.busy() and time.monotonic() < end: time.sleep(0.02)
 assert abs(ms() - before - left) < 1, (ms(), before, left)
 assert not p.nod("Yes."), "the voice was silent: that is an answer"
+o = livecall.Player.__new__(livecall.Player)       # without its thread: the last sound was played, and nobody noted that yet
+o.wire, o.lock, o.q, o.spoken, o.turn, o.sent = Wire(), livecall.threading.Lock(), [], [], 0, [(time.monotonic() - 0.01, "done", b"")]
+n = len(got); assert not o.nod("Yes."), "nothing is left to talk over"
+del got[n:]
 p.put(0, "Is it clear?", bytes(48000)); assert not p.nod("Yes."), "it answers the question"
 p.q.clear()
 g = livecall.Gate()
