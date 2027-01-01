@@ -179,3 +179,14 @@ test("phone hours must be text: a one-item list is not stored as a time", () => 
   assert.throws(() => s.setPhone({ until: ["22:00"] }), /HH:MM/);
   assert.strictEqual(s.phone().from, "07:00");
 });
+
+test("the web search for calls is chosen by its name, and is off until then", () => {
+  const s = new HubSettings({ dir: tmp() });
+  assert.strictEqual(s.phone().search, undefined);
+  s.setPhone({ search: "parallel" });
+  s.setPhone({ from: "08:00" });
+  assert.strictEqual(s.phone().search, "parallel", "kept when something else changes");
+  s.setPhone({ search: "off" });
+  assert.strictEqual(s.phone().search, undefined);
+  assert.throws(() => s.setPhone({ search: "https://evil.test" }), /parallel or off/);
+});

@@ -207,3 +207,19 @@ test("the browser reads a page built by JavaScript, clicks, types and goes back"
     assert.strictEqual((await call("browser_open", { url: "file:///etc/passwd" })).isError, true);
   } finally { server.browser.stop(); srv.close(); }
 });
+
+test("Parallel's search is asked only when it is chosen, and its excerpts come back as plain text", async () => {
+  const asked = [];
+  const answer = (result) => async (url, o) => {
+    asked.push([url, JSON.parse(o.body).params]);
+    return new Response(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: 1, result })}\n\n`, { headers: { "content-type": "text/event-stream" } });
+  };
+  const results = [{ url: "https://x.test/a", title: "Race result", publish_date: "2026-12-06", excerpts: ["1. [Max Verstappen](https://x.test/v)\n\n![flag](https://x.test/f.png) won", "<b>Abu Dhabi</b>"] },
+    { url: "https://x.test/b", title: null, publish_date: null, excerpts: null }];
+  const opts = { searchUrl: web.PARALLEL, now: Date.parse("2027-01-01T12:00:00Z") };
+  assert.deepStrictEqual(await web.search("last race winner", { ...opts, fetchImpl: answer({ isError: false, structuredContent: { results } }) }), [
+    { title: "Race result (2026-12-06)", url: "https://x.test/a", snippet: "1. Max Verstappen flag won Abu Dhabi" }, { title: "", url: "https://x.test/b", snippet: "" }]);
+  assert.deepStrictEqual(asked, [["https://mcp.parallel.ai/mcp", { name: "web_search", arguments: { objective: "Answer this with the newest facts, as of 2027-01-01: last race winner", search_queries: ["last race winner"] } }]]);
+  await assert.rejects(web.search("x", { ...opts, fetchImpl: answer({ isError: true, content: [{ type: "text", text: "too many" }] }) }), /did not answer with results/);
+  await assert.rejects(web.search("x", { ...opts, fetchImpl: async () => new Response("", { status: 429 }) }), /HTTP 429/);
+});

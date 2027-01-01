@@ -977,7 +977,8 @@ with your model; `--brain http://127.0.0.1:<port>/v1` uses another model server 
 switch on **Calls from your computer** in the app under Tools. The phone button at the top of the app calls the computer. `--context <file>` tells the model what the call is about,
 `--urgent` also rings when calls are muted and outside the hours you set, `--json` prints what was said. The phone
 does not ring while the model is busy, and a call ends after 15 minutes. It knows the day and the newest ArcFlare versions, and looks up what
-is recent: the weather at MET Norway, the rest at DuckDuckGo (or your own `ARCFLARE_SEARCH_URL`) and, when that gives nothing, Wikipedia. When the model can see, **Camera on** in the call makes it a video call: the model
+is recent: the weather at MET Norway, the rest at DuckDuckGo (or your own `ARCFLARE_SEARCH_URL`) and, when that gives nothing, Wikipedia. When DuckDuckGo asks for a captcha,
+`arcflare phone search parallel` uses the company Parallel instead, without an account: it gets the search words and may train its models on them. When the model can see, **Camera on** in the call makes it a video call: the model
 gets the last seconds of what the camera shows with each thing you say (a short clip when `ffmpeg` is installed and
 something moves, otherwise one picture), and nothing of it is kept. A spoken yes never approves a command.
 Your own program can act on calls: what it writes to `~/.arcflare/hub/call-about.txt` is told to the model in every call, such as which tasks you can give, and each
@@ -988,7 +989,7 @@ the phone and your computer. Needs Google Play services on the phone.
 **The web tools** reach the public internet only: an address on this machine or this
 network is refused, at every redirect. `web_fetch` returns headings, paragraphs, lists
 and code, with links numbered, in parts for a long page. Set `ARCFLARE_SEARCH_URL` to a
-SearXNG instance to send searches to your own server.
+SearXNG instance to send searches to your own server, or to `https://mcp.parallel.ai/mcp` for Parallel's search.
 
 **The browser** drives a Chrome, Chromium, Edge or Brave already on the machine over the
 DevTools protocol (Node 22 or newer; `ARCFLARE_CHROME` names one outright). A page comes

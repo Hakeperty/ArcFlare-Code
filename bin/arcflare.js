@@ -831,6 +831,7 @@ const HELP_GROUPS = [
     ["arcflare phone devices", "[revoke <id>]", "paired phones; revoke cuts one off"],
     ["arcflare phone mute", "[on|off]", "stop agents ringing the phone or making it sound"],
     ["arcflare phone hours", "<07:00-23:00> [zone]", "the hours agents may ring the phone or make it sound, in a time zone such as Europe/Stockholm"],
+    ["arcflare phone search", "[parallel|off]", "search the web in calls with Parallel, when DuckDuckGo asks for a captcha"],
     ["arcflare phone call setup", "", "let this computer call your phone and talk (speech runs on the CPU)"],
     ["arcflare phone call", "[--context <file>] [--urgent] <line>", "call the phone; the local model talks with you"],
     ["arcflare phone notify", "[--kind k] <title>", "a notice on the phone (kind: commit, push, done, failed)"],
