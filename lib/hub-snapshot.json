@@ -1779,7 +1779,7 @@
    "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
    "defaultSize": "20B",
    "vram": "~14 GB",
-   "run": "arcflare pull ggml-org/gpt-oss-20b-GGUF",
+   "run": "arcflare pull ggml-org/gpt-oss-20b-GGUF:MXFP4",
    "runnable": true,
    "featured": true,
    "homepage": "https://huggingface.co/openai/gpt-oss-20b",
