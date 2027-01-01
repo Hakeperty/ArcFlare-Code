@@ -256,6 +256,6 @@ test("steer: a stop before the model begins says so, and \"tell me\" with no tas
   assert.match(h.sent.map((s) => s.body.body).join(), /you stopped it/);
   const q = hub({ comments: [comment("/arc tell me why it is slow", 7)] });
   const asked = [];
-  await github.round({ ...setup(q, async () => assert.fail("no work")), ask: async (...a) => { asked.push(JSON.stringify(a)); return "Because."; } });
+  await github.round({ ...setup(q, async () => assert.fail("no work")), ask: async ({ build }) => { asked.push(JSON.stringify(await build(1000))); return "Because."; } });
   assert.match(asked.join(), /tell me why it is slow/);
 });
