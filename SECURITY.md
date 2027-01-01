@@ -17,6 +17,7 @@ run it.
 | A model, or a prompt injection it read | Run a destructive or exfiltrating command | Tool approval (below), plus a refusal list for obviously destructive commands. The refusal list is a seatbelt, not a boundary |
 | The update channel | Ship you code | Updates come only from the official repository, show what they install and ask first; npm installs are pinned to an exact commit |
 | Someone with your remote-control link | Type into your session | The key is 192 random bits, carried in the URL fragment (never sent to the server); the relay stores only its SHA-256. `/rc off` ends it, `arcflare rc new` replaces the key |
+| A website open in your browser | Use your model through the local API, or read its answers | ArcFlare starts llama.cpp with `LLAMA_ARG_CORS_ORIGINS=localhost`, which refuses pages from any other address, also another port on this computer. Set that variable yourself to allow some. It needs a llama.cpp build that knows it. LM Studio, Strata and Basalt have their own rules |
 | Malware already on your machine | Read `~/.arcflare` | Out of scope. OAuth tokens there are files: `0600` on macOS/Linux, ACL'd to your user on Windows |
 
 ## What runs with your privileges
@@ -98,6 +99,23 @@ What it does not do:
 - Chromium's own sandbox is off in the container, so a page that breaks out of the browser is in the container, and what
   holds it there is Docker and the Linux kernel.
 - Results are made by a model that may have read hostile pages. Look at a script before you run it on your computer.
+
+## Questions from GitHub
+
+`arcflare github` (`lib/github.js`) asks GitHub for new comments. Nothing connects in, and no self-hosted runner is
+installed: GitHub [advises against those](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners)
+on public repositories, where a pull request from a stranger could run code on your computer.
+
+- Only comments by the account of the token are answered, compared by its number and not its name. Whoever can write
+  comments as you, such as an app you gave access, can ask too.
+- A pull request can hold text that steers the model. The model has no tools, so the worst it can do is a wrong answer
+  posted under your name. In an answer, `@name` is broken up so that it mentions nobody and starts no bot, pictures are
+  not loaded, a link shows where it goes, and the first line is always ours, so an answer is never a command to another bot.
+- With `--reviewer`, a second account posts reviews when you pick it under "Request reviews". Only requests by your own
+  account count. A review always has the kind `COMMENT`: it never approves or blocks. The token of that account can often
+  change code, because GitHub gives that to everyone invited to a personal repository. Give it the smallest scope, keep it
+  like a password, and delete it on GitHub when you stop using it.
+- Errors are shown in the terminal and not posted, because they can hold paths of your computer.
 
 ## Recommendations
 

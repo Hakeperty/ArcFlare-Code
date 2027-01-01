@@ -68,6 +68,17 @@ jobs:
           fi
           cat cli.txt
 
+      # On one distribution, because it is a real download of a few GB.
+      - name: The installer's model option leaves a model behind
+        if: ${{ matrix.distro == 'ubuntu:24.04' }}
+        shell: sh
+        run: |
+          su - tester -c 'set -e
+            curl -fsSL https://arcflare.net/install.sh | sh -s -- --no-engine --model
+            export PATH="$HOME/.arcflare/node/bin:$HOME/.arcflare/npm-global/bin:$HOME/.local/bin:$PATH"
+            arcflare ls --json | tee models.json
+            grep -q sizeBytes models.json'
+
       - name: Desktop installer (curl -fsSL https://arcflare.net/install-desktop.sh | sh)
         if: ${{ !startsWith(matrix.distro, 'alpine') }}
         shell: sh

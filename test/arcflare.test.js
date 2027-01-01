@@ -736,6 +736,16 @@ test("mcp login refuses a workspace server that has not been trusted", () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("llama-server refuses calls from websites, unless the user says which ones may", () => {
+  const code = `const cp = require("child_process");
+    cp.spawn = (_exe, _args, o) => { console.log("origins " + o.env.LLAMA_ARG_CORS_ORIGINS); process.exit(0); };
+    require(${JSON.stringify(path.join(__dirname, "../lib/engine"))}).start({ exe: "x", port: 1 });`;
+  const origins = (set) => require("child_process").spawnSync(process.execPath, ["-e", code],
+    { encoding: "utf8", env: { ...process.env, ARCFLARE_HOME: tmpdir("origins"), LLAMA_ARG_CORS_ORIGINS: set } }).stdout.trim();
+  assert.strictEqual(origins(""), "origins localhost");
+  assert.strictEqual(origins("https://my.site"), "origins https://my.site");
+});
+
 test("engine.start rejects, instead of crashing, when llama-server cannot be run", () => {
   const home = tmpdir("enginestart");
   const bad = path.join(home, "llama-server");

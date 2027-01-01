@@ -468,21 +468,19 @@ function chatMarkdown(history, name) {
     .map((m) => `## ${m.role === "user" ? "You" : name}\n\n${m.content.trim()}\n`).join("\n");
 }
 
-/** Have `m` loaded, without a word on stdout: { port, id, ctx }. `ctx` is known only when it was loaded now. */
+/** Have `m` loaded, without the spinners. `ctx` is missing when the model was loaded already. Throws when it cannot be. */
 async function loadQuietly(cfg, m, note) {
-  let port = cfg.port || DEFAULT_PORT, ctx;
+  const port = cfg.port || DEFAULT_PORT;
   // A model the running server already has is used as it is: a script asking ten questions loads it once.
-  let id = !usesLmStudio(cfg) && (await engine.status(port)).running ? await engine.servedIdForFile(port, m.file) : null;
-  if (!id) {
-    note(`loading ${displayName(m)}`);
-    const { best } = contextChoices(m, await planningBudget(cfg));
-    const r = await serve.prepareModel(cfg, m, best.ctx, best.cacheType).catch((e) => ({ failed: true, error: e.message, log: e.log, code: e.code }));
-    if (r.code === "NO_ENGINE") die("llama.cpp isn't installed: run arcflare engine install");
-    if (r.log) process.stderr.write(r.log + "\n");
-    if (r.failed) die(`could not load ${displayName(m)}: ${r.error}`);
-    ({ port, servedId: id, ctx } = r);
-  }
-  return { port, id, ctx };
+  const id = !usesLmStudio(cfg) && (await engine.status(port)).running ? await engine.servedIdForFile(port, m.file) : null;
+  if (id) return { port, id };
+  note(`loading ${displayName(m)}`);
+  const { best } = contextChoices(m, await planningBudget(cfg));
+  const r = await serve.prepareModel(cfg, m, best.ctx, best.cacheType).catch((e) => ({ failed: true, error: e.message, log: e.log, code: e.code }));
+  if (r.code === "NO_ENGINE") throw new Error("llama.cpp isn't installed: run arcflare engine install");
+  if (r.log) process.stderr.write(r.log + "\n");
+  if (r.failed) throw new Error(`could not load ${displayName(m)}: ${r.error}`);
+  return { port: r.port, id: r.servedId, ctx: r.ctx };
 }
 
 /**
@@ -499,7 +497,8 @@ async function askOnce(cfg, m, question, { system, sampling }) {
     clearTimeout(waiting);
   }
   const text = piped.trim() ? `${question}\n\n${piped.trim()}` : question;
-  let { port, id, ctx } = await loadQuietly(cfg, m, note);
+  let port, id, ctx;
+  try { ({ port, id, ctx } = await loadQuietly(cfg, m, note)); } catch (e) { die(e.message); }
   if (!ctx && require("../lib/arcproof").active()) ctx = await engine.servedContext(port, id);
   const first = system(ctx, text);
   const messages = [...(first ? [{ role: "system", content: first }] : []), { role: "user", content: text }];
@@ -767,6 +766,7 @@ const HELP_GROUPS = [
     ["arcflare", "", "open the menu: harness, model, context"],
     ["arcflare store", "[skills|mcp|models]", "the store: skills and MCP servers for the agent, and models"],
     ["arcflare shop", "[search]", "browse the hub: what fits your GPU, what to get"],
+    ["arcflare shop best", "[--dry-run]", "download the general model that suits this GPU (--dry-run: only say which)"],
     ["arcflare pull", "<repo>[:Q]", "download a GGUF from Hugging Face"],
     ["arcflare ls", "", "list the models on this machine"],
     ["arcflare run", "<model>", "start the server and chat"],
@@ -786,6 +786,7 @@ const HELP_GROUPS = [
     ["arcflare agent", "[model]", "coding agent: tools, MCP, skills"],
     ["arcflare agent", "--resume", "pick up a saved session (--continue: the latest)"],
     ["arcflare sandbox", "[model] -p \"task\"", "a model with a browser and a shell in a closed container; needs Docker"],
+    ["arcflare github", "[model] --repo <owner/name>", "answer your GitHub comments that start with /arc, also from your phone (--reviewer <account>: pick it for reviews)"],
     ["arcflare skills", "[on|off <name>]", "list agent skills, or switch one on or off"],
     ["arcflare use", "<harness> [m]", "configure + launch (--no-launch, --yolo, --ask)"],
     ["arcflare harness update", "[id]", "update Codex, OpenCode, Hermes, DeepSeek agents, Claude Code"],
@@ -852,28 +853,82 @@ const HELP_GROUPS = [
     ["arcflare report", "", "send a bug, complaint or idea"],
     ["arcflare uninstall", "", "wipe ArcFlare (--dry-run to look, --models too)"],
     ["arcflare path", "", "print the ArcFlare home directory"],
-    ["arcflare version", "", ""],
+    ["arcflare version", "", "print the version"],
   ]],
 ];
 
-function helpText() {
-  const rows = HELP_GROUPS.flatMap(([, r]) => r);
-  const cmdW = Math.max(...rows.map(([cmd, args]) => (cmd + (args ? " " + args : "")).length)) + 2;
+// What `arcflare <command> --help` adds to the command's rows above: [option, what it does].
+const HELP_OPTIONS = {
+  ls: [["--json", "the list as JSON"]],
+  store: [["skills add|show|rm <name>", "add (or: add all), read or remove a skill"], ["mcp add <name> [arguments]", "add an MCP server (rm <name>: remove it)"],
+    ["--yes", "add an MCP server without the question"], ["--refresh", "fetch the catalogue again"]],
+  shop: [["show <model>", "one model in full"], ["--fits", "only what fits the free GPU memory"], ["--cat <category>", "chat, code, reasoning, vision, audio, image, video, 3d or embedding"],
+    ["--json", "the list as JSON"], ["--refresh", "fetch the catalogue again"], ["hub [url]", "show or change where the catalogue comes from"]],
+  pull: [["--accept-uncensored", "confirm the notice about an uncensored model without the question"]],
+  run: [["--arc <name>", "use an Arc's instructions on this model"], ["--no-arc", "without the Arc that `arcflare arcs use` set"], ["--rc", "connect the chat to your phone"]],
+  fit: [["--run", "load each model and time it (minutes)"], ["--quick", "with --run: shorter measurements"], ["--no-probes", "with --run: only speed, no test questions"],
+    ["--json", "the result as JSON (with --run: after the progress lines)"], ["--clear", "forget every measurement"]],
+  arcs: [["--json", "the Arcs as JSON"], ["sync", "fetch the Arcs again"], ["rm <name>", "delete one of yours"]],
+  abliterate: [["--quant <type>", "the size of the copy, such as Q4_K_M"], ["--accept-uncensored", "confirm the notice without the question"]],
+  agent: [["-p <task>", "do one task and exit; everything after -p is the task"], ["--yolo", "run tools without asking"], ["--ask", "ask before tools, also when auto mode is on"],
+    ["--arc <name>", "work as this Arc (--no-arc: without one)"], ["--machine, --desktop, --web", "give it these tools for this run (--no-machine, ...: take them away)"], ["--rc", "connect the session to your phone"]],
+  sandbox: [["-p <task>", "what to do; everything after -p is the task"], ["--folder <folder>", "copy this folder in"], ["--allow <site,site>", "the only sites it can open"],
+    ["--rebuild", "build the container again"]],
+  use: [["--no-launch", "configure it and stop there"], ["--yolo", "launch with approvals off"], ["--ask", "launch with approvals on"], ["anything else", "goes to the harness, such as: arcflare use codex --help"]],
+  harness: [["--dry-run", "show the commands without running them"]],
+  mcp: [["--install", "register it in ~/.arcflare/mcp.json (--project: in this folder; --yes or --no: no question)"]],
+  gen: [["-m <model>", "which model"], ["-o <file>", "where to save it"], ["--seed <n>, --steps <n>", "the seed, and how many steps"], ["--device <name>", "where to run it, such as cuda or cpu"],
+    ["--size <WxH>", "image, video: the size"], ["--frames <n>, --fps <n>, --guidance <n>", "video"], ["--image <file>", "video: the picture to animate"],
+    ["--texture, --keep-background, --octree <n>, --faces <n>", "3d"], ["--torch <build>, --torch-from <python>", "setup: which PyTorch"],
+    ["--no-install", "fail when the model is not set up, instead of setting it up"], ["check|default <model>", "test a model's setup, or make it the default"]],
+  say: [["--like <clip.wav>", "copy this voice (--ref-text: what the clip says)"], ["--describe <words>", "make a voice from words"], ["--as <name>", "a saved voice"],
+    ["--voice <name>, --lang <code>, --speed <n>", "one of the model's own voices, the language and the speed"], ["--file <file>", "read the text from a file"],
+    ["--play", "play it when it is ready"], ["-m <model>, -o <file>", "which model, and where to save it"]],
+  voice: [["--like <clip.wav>", "save: copy this voice (--ref-text: what the clip says)"], ["--describe <words>", "save: make a voice from words"], ["--force", "save: replace one of the same name"]],
+  rc: [["--no-qr", "without the QR code"], ["rotate", "a new key; every paired device is cut off"]],
+  phone: [["--no-qr", "without the QR code"], ["--host <address>, --local", "the address to listen on (--local: only this computer)"]],
+  serve: [["--restart", "stop the running server first"]],
+  backend: [["--probe", "ask each llama.cpp build again what it sees"]],
+  engine: [["install --vulkan|--cuda|--cpu|--rocm", "choose the build"], ["install --if-missing", "do nothing when there is an engine already"],
+    ["lmstudio --lms <path> --port <n>", "where LM Studio's lms is, and its port"], ["lmruntime", "LM Studio's llama.cpp build under ArcFlare's own server"],
+    ["strata|basalt --path <path>", "where it is"], ["llamacpp", "back to llama.cpp"]],
+  update: [["--check", "only look"], ["--yes", "without the question"], ["--from <file or folder>", "update from a copy, offline"], ["--pack [folder]", "make that copy"], ["--on, --off", "look for updates in the background, or not"]],
+  report: [["--title <text> --body <text>", "send it without questions"], ["--kind <kind>, --where <part>", "what it is, and about which part"], ["--contact <text>", "how to reach you"]],
+  uninstall: [["--dry-run", "only list what would go"], ["--models", "also ~/.arcflare/models"], ["--keep-cli", "keep the arcflare command"], ["--yes", "without the question"]],
+};
+const COMMAND_ALIASES = { list: "ls", models: "ls", status: "ps", backends: "backend", bench: "fit", generate: "gen", voices: "voice", upgrade: "update", arc: "arcs",
+  hub: "shop", delete: "uninstall", remove: "uninstall", remote: "rc", bug: "report", harnesses: "harness" };
+
+/** Help rows, [command, arguments, what it does], as printed lines; `cmdW` is the width of the first column. */
+function helpRows(list, cmdW) {
   const narrow = ui.cols() - 4 < cmdW + 30;
+  return list.flatMap(([cmd, args, what]) => {
+    const left = `${c.accent(cmd)}${args ? " " + c.grey(args) : ""}`;
+    return narrow ? [`  ${left}`, ...(what ? [`      ${c.dim(what)}`] : [])] : [`  ${ui.pad(left, cmdW)}${what}`];
+  });
+}
+const helpWidth = (rows) => Math.max(...rows.map(([cmd, args]) => (cmd + (args ? " " + args : "")).length)) + 2;
+
+/** The help for one command when the line asks for it, else null. --help after a prompt, or after a harness's name, is not for ArcFlare. */
+function commandHelp(argv) {
+  const at = argv.findIndex((a, i) => i > 0 && (a === "--help" || a === "-h"));
+  const name = COMMAND_ALIASES[argv[0]] || argv[0];
+  const before = argv.slice(1, Math.max(at, 1));
+  if (at < 0 || (name === "use" && before.length) || (name === "run" && before.filter((a) => !a.startsWith("-")).length > 1) ||
+    ((name === "agent" || name === "sandbox") && before.includes("-p"))) return null;
+  const rows = HELP_GROUPS.flatMap(([, r]) => r).filter(([cmd]) => cmd.split(" ")[1] === name);
+  if (!rows.length) return null;
+  const options = (HELP_OPTIONS[name] || []).map(([option, what]) => [option, "", what]);
+  const w = helpWidth([...rows, ...options]);
+  return ["", ...helpRows(rows, w), "", ...(options.length ? [ui.section("options"), ...helpRows(options, w), ""] : [])].join("\n") +
+    (name === "mcp" ? `\n${require("./arcflare-mcp.js").HELP}` : "");
+}
+
+function helpText() {
+  const cmdW = helpWidth(HELP_GROUPS.flatMap(([, r]) => r));
   const out = [ui.banner()];
-  for (const [title, list] of HELP_GROUPS) {
-    out.push(ui.section(title));
-    for (const [cmd, args, what] of list) {
-      const left = `${c.accent(cmd)}${args ? " " + c.grey(args) : ""}`;
-      if (narrow) {
-        out.push(`  ${left}`);
-        if (what) out.push(`      ${c.dim(what)}`);
-      } else {
-        out.push(`  ${ui.pad(left, cmdW)}${what}`);
-      }
-    }
-    out.push("");
-  }
+  for (const [title, list] of HELP_GROUPS) out.push(ui.section(title), ...helpRows(list, cmdW), "");
+  out.push(`  ${c.dim("arcflare <command> --help: the options of one command.")}`);
   out.push(`  ${c.dim("Models are found in $ARCFLARE_MODELS, $LLAMA_CACHE, ~/.arcflare/models")}`);
   out.push(`  ${c.dim("and ~/llamacpp/models. The server speaks the OpenAI API on :11434.")}`);
   out.push("");
@@ -1481,7 +1536,8 @@ async function genCommand(cfg, argv) {
     const want = flag(rest, "--model") || flag(rest, "-m");
     const m = want ? models.resolve(all, want) : models.resolve(all, cfg.lastModel) || all[0];
     if (!m) die(want ? `no model matching "${want}"` : "editing needs a chat model on this computer: arcflare shop shows what fits");
-    const { port, id } = await loadQuietly(cfg, m, (t) => console.log(`  ${c.dim(t)}`));
+    let port, id;
+    try { ({ port, id } = await loadQuietly(cfg, m, (t) => console.log(`  ${c.dim(t)}`))); } catch (e) { die(e.message); }
     if (!m.mmproj) console.log(`  ${c.dim(`${displayName(m)} cannot see pictures, so it chooses by file name, length, movement and sound. A vision model (-m) also looks at each shot.`)}`);
     const spin = ui.spinner("starting");
     const t0 = Date.now();
@@ -2008,6 +2064,7 @@ function shopDetail(m, freeGb, url) {
  *   arcflare shop                 the menu: category → model → install
  *   arcflare shop <words>         search, printed as a list
  *   arcflare shop show <model>    one model in full
+ *   arcflare shop best            download the general model that fits (--dry-run)
  *   --cat <category> --fits --json --refresh · arcflare shop hub <url>
  */
 // ------------------------------------------------------------------ store ----
@@ -2103,7 +2160,7 @@ async function storeCommand(cfg, argv) {
     console.log(ui.section("store · skills", `${found.length} of ${data.skills.length}`));
     console.log(`  ${from}\n`);
     for (const s of found) console.log(`  ${skillRow(s)}`);
-    if (!found.length) console.log(`  ${c.dim("nothing matched")}`);
+    if (!found.length) { console.log(`  ${c.dim("nothing matched")}`); process.exitCode = 1; }
     console.log(`\n  ${c.dim("arcflare store skills add <name> · add all · show <name> · rm <name>")}`);
     console.log(`  ${c.dim("A skill is instructions the agent loads when a task calls for it. They go in ~/.arcflare/skills.")}\n`);
     return;
@@ -2130,7 +2187,7 @@ async function storeCommand(cfg, argv) {
     console.log(ui.section("store · mcp servers", `${found.length} of ${data.mcp.length}`));
     console.log(`  ${from}\n`);
     for (const m of found) console.log(`  ${mcpRow(m)}`);
-    if (!found.length) console.log(`  ${c.dim("nothing matched")}`);
+    if (!found.length) { console.log(`  ${c.dim("nothing matched")}`); process.exitCode = 1; }
     console.log(`\n  ${c.dim("arcflare store mcp add <name> [arguments] · rm <name>")}`);
     console.log(`  ${c.dim("An MCP server gives the agent tools. ArcFlare's own are part of this program; the others are run with npx or uvx.")}\n`);
     return;
@@ -2140,6 +2197,7 @@ async function storeCommand(cfg, argv) {
   if (!process.stdin.isTTY || !process.stdout.isTTY || words.length) {
     const q = words.join(" ");
     const skills = store.search(data.skills, q), mcp = store.search(data.mcp, q);
+    if (!skills.length && !mcp.length) process.exitCode = 1;
     console.log("");
     console.log(ui.section("arcflare store", q ? `matching "${q}"` : "skills · mcp servers · models"));
     console.log(`  ${from}\n`);
@@ -2209,9 +2267,31 @@ async function storeCommand(cfg, argv) {
   }
 }
 
+/** `arcflare shop best`: the general Arc's base model that fits the memory free now. The installers run it, so it fails when it picks nothing. */
+async function shopBest(cfg, dry) {
+  const arcs = require("../lib/arcs");
+  await arcs.sync({ cfg });
+  const { freeBytes, totalBytes } = deviceMemory(cfg);
+  const freeGb = freeBytes / 1e9;
+  const arc = arcs.find("arc");
+  // Without a GPU this is the computer's own memory, where a large model fits but is too slow to start with.
+  const bases = totalBytes ? arc.bases : [...arc.bases].sort((a, b) => a.gb - b.gb).slice(0, 1);
+  const local = models.discover();
+  const b = arcs.pickBase({ ...arc, bases }, { local, freeGb }).recommended;
+  const free = `${freeGb.toFixed(1)} GB free ${totalBytes ? "on the GPU" : "in memory, no GPU found"}`;
+  if (b.gb > freeGb) die(`no model picked: the smallest one needs about ${b.gb} GB, and there is ${free}. Smaller ones: arcflare shop --fits`);
+  const here = arcs.matchLocal(b, local);
+  if (here) { console.log(`  ${c.green(ui.sym.ok)} ${c.accent(here.id)} ${c.dim(`is the best fit (${free}) and is already here:`)} arcflare run ${here.id}`); return; }
+  console.log(`  ${c.dim(dry ? "would download" : "best fit:")} ${c.accent(b.slug)} ${c.dim(`(${b.license}, about ${b.gb} GB, ${free})`)}`);
+  if (dry) console.log(`  ${c.dim("the same as:")} arcflare pull ${b.ref}`);
+  else if (!runSelf(["pull", b.ref])) process.exitCode = 1;
+}
+
 async function shopCommand(cfg, argv) {
   const hub = require("../lib/hub");
   const rest = argv.slice(1);
+
+  if (rest[0] === "best") return shopBest(cfg, rest.includes("--dry-run"));
 
   if (rest[0] === "hub") {
     if (!rest[1]) { console.log(`  ${hub.hubUrl(cfg)}`); return; }
@@ -2241,7 +2321,9 @@ async function shopCommand(cfg, argv) {
   const words = rest.filter((a, i) => !a.startsWith("-") && rest[i - 1] !== "--cat" && a !== "show");
 
   if (rest.includes("--json")) {
-    process.stdout.write(JSON.stringify(words.length ? hub.search(list, words.join(" ")) : list, null, 2) + "\n");
+    const found = words.length ? hub.search(list, words.join(" ")) : list;
+    process.stdout.write(JSON.stringify(found, null, 2) + "\n");
+    if (!found.length) process.exitCode = 1;
     return;
   }
 
@@ -2266,7 +2348,7 @@ async function shopCommand(cfg, argv) {
       console.log(`  ${c.dim(`${"model".padEnd(24)} ${"category".padEnd(10)} ${"size".padEnd(10)} ${"vram".padEnd(9)} here`)}`);
     }
     for (const m of found) console.log(`  ${shopLine(m, freeGb)}`);
-    if (!found.length) console.log(`  ${c.dim("nothing matched — try fewer words, or arcflare shop with no arguments")}`);
+    if (!found.length) { console.log(`  ${c.dim("nothing matched — try fewer words, or arcflare shop with no arguments")}`); process.exitCode = 1; }
     console.log(`\n  ${c.dim("arcflare shop show <model> · --fits · --cat code · --refresh")}\n`);
     return;
   }
@@ -2378,6 +2460,8 @@ function rcCommand(cfg, argv) {
 async function main() {
   const argv = process.argv.slice(2);
   const cmd = argv[0];
+  const help = commandHelp(argv);
+  if (help) { console.log(help); return; }
   const cfg = loadConfig();
 
   // Look for an update in the background — never for the MCP server, whose
@@ -2389,9 +2473,16 @@ async function main() {
   switch (cmd) {
     case "ls":
     case "list":
-    case "models":
-      listModels(models.discover({ meta: true }));
+    case "models": {
+      const all = models.discover({ meta: true });
+      if (!argv.includes("--json")) { listModels(all); return; }
+      const measured = fit.load().rows;
+      console.log(JSON.stringify(all.map((m) => {
+        const meta = m.meta || {}, gen = (measured[m.id] || {}).gen;
+        return { id: m.id, name: displayName(m), file: m.file, sizeBytes: m.size, quant: meta.quant || null, contextLength: meta.trainCtx || null, tokensPerSecond: (gen && gen.tokPerSec) || null };
+      }), null, 2));
       return;
+    }
 
     case "ps":
     case "status": {
@@ -2721,9 +2812,9 @@ async function main() {
         return;
       }
       const all = models.discover({ meta: true });
-      if (!all.length) { listModels(all); return; }
-
       const wantJson = argv.includes("--json");
+      if (!all.length && !wantJson) { listModels(all); return; }
+
       const quick = argv.includes("--quick");
       const probes = !argv.includes("--no-probes");
       const run = argv.includes("--run") || argv.includes("-r");
@@ -2736,7 +2827,7 @@ async function main() {
       if (want && !one) die(`no model matching "${want}"`);
       const targets = one ? [one] : all;
 
-      if (!run) {
+      if (!run || !all.length) {
         // Report against memory as it is *now*, with our own server included in
         // whatever is using it — stopping someone's loaded model to print a
         // table would be a rude way to answer a question about arithmetic.
@@ -2910,6 +3001,50 @@ async function main() {
         sampling: (models.loadMeta(sel.model) || {}).sampling || {},
       }).catch((e) => die(e.message));
       if (!r.ok) process.exitCode = 1;
+      return;
+    }
+
+    // Questions in GitHub comments, answered by the model here (lib/github.js).
+    case "github": {
+      const github = require("../lib/github");
+      const at = argv.indexOf("--repo");
+      const repos = at > 0 ? (argv.splice(at, 2)[1] || "").split(",").map((x) => x.trim()).filter(Boolean) : [];
+      if (!repos.length || !repos.every((r) => /^[\w-]+\/[\w.-]+$/.test(r))) die("say which repositories: arcflare github [model] --repo owner/name,owner/other");
+      const rAt = argv.indexOf("--reviewer");
+      const name = rAt > 0 ? argv.splice(rAt, 2)[1] || "" : null;
+      if (name !== null && !/^[a-z\d][a-z\d-]*$/i.test(name)) die("--reviewer needs the name of a GitHub account");
+      const sel = pickModel(models.discover({ meta: true }), argv, cfg.lastModel);
+      if (sel.error) die(sel.error);
+      if (!sel.model) die("no models found");
+      const token = github.findToken();
+      if (!token) die("not signed in to GitHub: run gh auth login, or set GH_TOKEN");
+      const api = github.client(token);
+      const conn = await github.connect(api, repos).catch((e) => die(e.message));
+      let reviewer = null;
+      if (name) {
+        if (conn.me.login.toLowerCase() === name.toLowerCase()) die(`${name} is the account in use, and the reviewer has to be another one: run gh auth switch to go back to your own`);
+        const own = process.env.ARCFLARE_REVIEWER_TOKEN || github.findToken(name);
+        if (!own) die(`no sign-in for ${name}: set ARCFLARE_REVIEWER_TOKEN to a token of that account, or run gh auth login with it and then gh auth switch`);
+        const as = github.client(own);
+        reviewer = { api: as, me: (await as("/user").catch((e) => die(e.message))).data };
+        if (reviewer.me.login.toLowerCase() !== name.toLowerCase()) die(`GitHub says that the sign-in for ${name} belongs to ${reviewer.me.login}`);
+      }
+      const log = (t) => console.log(`  ${c.dim(new Date().toLocaleTimeString())} ${t.replace(/[\x00-\x1f\x7f-\x9f]/g, " ")}`);
+      console.log(`  ${c.green(ui.sym.ok)} waiting for comments by ${c.accent(conn.me.login)} that start with ${c.accent("/arc")} on ${repos.join(", ")}`);
+      if (reviewer) console.log(`  ${c.green(ui.sym.ok)} and for your review requests to ${c.accent(reviewer.me.login)}`);
+      console.log(`  ${c.dim(`${displayName(sel.model)} loads at the first question. It can only answer, not change anything. Ctrl-C stops.`)}`);
+      if (conn.open.length) console.log(`  ${c.accent(ui.sym.warn)} anyone can read the answers on ${conn.open.join(", ")}`);
+      await github.watch({
+        ...conn, api, repos, reviewer, log, model: displayName(sel.model),
+        ask: async ({ system, build }) => {
+          const { port, id, ctx } = await loadQuietly(cfg, sel.model, log);
+          const nCtx = ctx || await engine.servedContext(port, id) || 4096;
+          // A third of the context is for the answer and its thinking. Code is about 2.5 characters a token.
+          const room = Math.min(github.MAX_TEXT, Math.floor((nCtx * 2 / 3 - 600) * 2.5));
+          const messages = [{ role: "system", content: system }, { role: "user", content: await build(room) }];
+          return chatOnce(port, id, messages, () => {}, { max_tokens: Math.floor(nCtx / 3) }, { signal: AbortSignal.timeout(20 * 60000) });
+        },
+      });
       return;
     }
 
@@ -3090,7 +3225,13 @@ async function main() {
     }
 
     case "engine": {
-      if (argv[1] === "install") { await engineInstall(argv.slice(2)); return; }
+      if (argv[1] === "install") {
+        // The installers pass this on every run, also over an install whose owner chose an engine.
+        const here = argv.includes("--if-missing") && (usesLmStudio(cfg) || packKind(cfg) ? engineName(cfg) : engine.findServer(cfg.llamaServer, cfg.backend));
+        if (here) { console.log(`  ${c.green(ui.sym.ok)} there is an engine already ${c.dim(here)}`); return; }
+        await engineInstall(argv.slice(2));
+        return;
+      }
       if (argv[1] === "lmstudio" || argv[1] === "lm-studio") {
         const li = argv.indexOf("--lms");
         const lmsPath = li >= 0 ? argv[li + 1] : cfg.lmsPath;
