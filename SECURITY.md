@@ -98,6 +98,10 @@ What it does not do:
 - Typing into a page is not asked about, but some pages send what is typed before you press anything.
 - Chromium's own sandbox is off in the container, so a page that breaks out of the browser is in the container, and what
   holds it there is Docker and the Linux kernel.
+- **On Linux without Docker, bubblewrap makes the sandbox.** Network, files, environment, memory and processes are limited the
+  same way, with systemd for the last two. It is a little weaker: Docker's filter of system calls is not there, so more of the
+  kernel can be attacked, and the model can read the programs in `/usr`. Nothing of `/home` is there, and of `/etc` only
+  fonts, certificates and how libraries are found.
 - Results are made by a model that may have read hostile pages. Look at a script before you run it on your computer.
 
 ## Questions from GitHub

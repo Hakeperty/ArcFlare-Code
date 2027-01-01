@@ -115,7 +115,7 @@ arcflare doctor
 | `arcflare run <model> "question"` | One answer, then exit. Reads piped text too: `git diff \| arcflare run <model> "review this"`. The model stays loaded for the next question; `arcflare stop` frees the memory |
 | `arcflare agent [model]` | Coding agent: tools, MCP, skills |
 | `arcflare agent --continue` / `--resume [id]` | Pick up the latest saved session, or choose one |
-| `arcflare sandbox [model] -p "task"` | A model with a browser and a shell in a closed container (needs Docker) |
+| `arcflare sandbox [model] -p "task"` | A model with a browser and a shell in a closed container (needs Docker, or bubblewrap on Linux) |
 | `arcflare github [model] --repo owner/name` | Answer your comments on GitHub that start with `/arc`, also from your phone. `--reviewer <account>` adds a reviewer you can pick, `--work` lets `/arc do` open draft pull requests |
 | `arcflare mcp` | Run the machine server on stdio (for any MCP client) |
 | `arcflare mcp --install` | Register it in `~/.arcflare/mcp.json` |
@@ -777,7 +777,11 @@ sends a form on one. A link and typing without sending are not asked about. With
 
 What it makes is in `~/.arcflare/sandbox/<date>-<id>`. The container is deleted when you leave. Ctrl+C stops the model.
 
-It needs [Docker](https://docs.docker.com/get-started/get-docker/) on Windows, macOS or Linux. The first start builds the
+On Linux without a working Docker it uses [bubblewrap](https://github.com/containers/bubblewrap) instead (the package
+`bubblewrap`, often there already), with the same limits. That needs no administrator rights, but also systemd, git and
+OpenSSL. The model then uses the programs of your computer, which it cannot change, so a browser or Python is only there if you have it.
+
+Otherwise it needs [Docker](https://docs.docker.com/get-started/get-docker/) on Windows, macOS or Linux. The first start builds the
 container from Docker Hub and Debian. Websites work over HTTP/1.1 only, so a page that needs WebSockets may not. It works with pages as text: it does not see pictures or control a desktop yet.
 What it protects against, and what not, is in [SECURITY.md](SECURITY.md).
 
@@ -838,7 +842,7 @@ arcflare github qwen --repo you/project --reviewer your-bot --work
 ```
 
 With `--work`, a comment such as `/arc do fix the typo on the start page` makes the model do it. It works on a copy of the
-repository in the [sandbox](#the-sandbox)'s container, so this needs Docker. The result is a **draft pull request** on a new branch.
+repository in the [sandbox](#the-sandbox), so this needs Docker, or bubblewrap on Linux. The result is a **draft pull request** on a new branch.
 It never merges, and it never changes a branch that exists. On an issue it starts from the main branch, and on a pull
 request from that one's branch, for work that somebody left half done.
 

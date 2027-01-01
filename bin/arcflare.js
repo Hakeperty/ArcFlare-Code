@@ -785,7 +785,7 @@ const HELP_GROUPS = [
   ["agent & harnesses", [
     ["arcflare agent", "[model]", "coding agent: tools, MCP, skills"],
     ["arcflare agent", "--resume", "pick up a saved session (--continue: the latest)"],
-    ["arcflare sandbox", "[model] -p \"task\"", "a model with a browser and a shell in a closed container; needs Docker"],
+    ["arcflare sandbox", "[model] -p \"task\"", "a model with a browser and a shell in a closed container; needs Docker, or bubblewrap on Linux"],
     ["arcflare github", "[model] --repo <owner/name>", "answer your GitHub comments that start with /arc, also from your phone (--reviewer <account>: pick it for reviews; --work: /arc do opens draft pull requests)"],
     ["arcflare skills", "[on|off <name>]", "list agent skills, or switch one on or off"],
     ["arcflare use", "<harness> [m]", "configure + launch (--no-launch, --yolo, --ask)"],
