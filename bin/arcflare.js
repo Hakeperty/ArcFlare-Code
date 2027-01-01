@@ -732,9 +732,13 @@ async function prepareModel(cfg, model, ctx, cacheType) {
       } else if (p.stage === "loaded" && spin) {
         spin.stop(`${c.green(ui.sym.ok)} loaded at ${c.accent(ui.fmtTokens(p.ctx))} context` +
           (p.reducedFrom ? c.dim(`  (reduced from ${ui.fmtTokens(p.reducedFrom)} — device could not fit it)`) : "") +
-          (p.offloaded ? c.dim("\n  part of the model runs on the CPU, so replies are slower") : ""));
+          (p.offloaded ? c.dim("\n  part of the model runs on the CPU, so replies are slower") : "") +
+          (p.oldEngine ? c.dim("\n  a newer llama.cpp can stream it from memory or the SSD: arcflare engine install") : "") +
+          (p.streamed ? c.dim("\n  too big for the GPU: the rest is read from memory or the SSD, so replies are slower") : ""));
       } else if (p.stage === "retry" && spin) {
-        spin.stop(p.reason === "batch"
+        spin.stop(p.reason === "stream"
+          ? `${c.dim(ui.sym.dot)} could not stream it — loading it the usual way`
+          : p.reason === "batch"
           ? `${c.dim(ui.sym.dot)} did not fit — retrying with a smaller batch, same context`
           : p.reason === "offload"
             ? `${c.dim(ui.sym.dot)} too big for the GPU — retrying with part of the model on the CPU`
@@ -837,6 +841,7 @@ const HELP_GROUPS = [
     ["arcflare memory", "[profile]", "lean | balanced | max"],
     ["arcflare batch", "[size]", "physical batch (prefill speed vs VRAM)"],
     ["arcflare spec", "[on|off]", "n-gram speculation (faster repeated code)"],
+    ["arcflare stream", "[on|off]", "models too big for the GPU from memory or the SSD (off by default)"],
     ["arcflare team", "[set swarm|advisor <model> | think on|off]", "helper and advisor models for Team mode"],
     ["arcflare engine install", "", "download llama.cpp for this machine"],
     ["arcflare set-engine", "<path>", "remember where llama-server lives"],
@@ -2701,6 +2706,25 @@ async function main() {
       console.log(`  ${c.dim("Drafts tokens from text already in the conversation, with no extra model. Measured on Flint:")}`);
       console.log(`  ${c.dim("+14% on code from the start, +45% once it has seen it, no change on fresh text.")}`);
       console.log(`  ${c.dim("Models with an MTP draft head (a mtp-*.gguf beside them, or built into the file) use that instead.")}`);
+      return;
+    }
+
+    // Mixture-of-experts models that are too big for the GPU: llama.cpp's MoE cache.
+    case "stream": {
+      const want = argv[1];
+      if (want === "on" || want === "off") {
+        saveConfig({ ...cfg, stream: want });
+        console.log(`  ${c.green(ui.sym.ok)} streaming ${c.accent(want)} ${c.dim("(applies the next time a model loads)")}`);
+        return;
+      }
+      if (want) die(`usage: arcflare stream [on|off]`);
+      const s = require("../lib/serve");
+      const exe = engine.findServer(cfg.llamaServer, cfg.backend);
+      console.log(`  streaming: ${s.streamFor(cfg) ? c.accent("on") : "off"}`);
+      console.log(`  ${c.dim("A mixture-of-experts model that is too big for the GPU keeps the parts in use there, and reads")}`);
+      console.log(`  ${c.dim("the rest from memory, or from the SSD when memory is too small as well. Other models do not change.")}`);
+      console.log(`  ${c.dim("We have not measured it on a graphics card: it can be faster or slower. arcflare stream on|off")}`);
+      if (exe && !s.canStream(exe)) console.log(`  ${c.red("!")} ${c.dim("this llama.cpp is too old for it:")} arcflare engine install`);
       return;
     }
 
