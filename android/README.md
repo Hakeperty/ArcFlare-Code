@@ -89,10 +89,34 @@ call keep the microphone when you switch apps or the screen goes off; that needs
 `FOREGROUND_SERVICE_MICROPHONE`. Android 14+ refuses to start it while the app is in the background, so it starts
 only when the call is answered with the app on screen, and the call goes on without it if Android says no. A call
 rings on the lock screen and turns the screen on (a full-screen notification, `USE_FULL_SCREEN_INTENT`). The app is
-never shown over the lock screen, because it can run commands on your computer: you unlock the phone to answer.
+never shown over the lock screen (only the screen of a real call is, see below), because it can run commands on your computer: you unlock the phone to answer.
 Android 14+ can switch full-screen notifications off for the app (Settings, Apps, ArcFlare); the call then rings as a
 normal notification at the top of the screen. Mute and the hours under Tools stop calls on the computer's
 side. **None of this has run on a phone yet.**
+
+## Real calls (`arcflare phone call`)
+
+These ring like any phone call, also when the app is closed (`lib/hub/livecall.js` on the computer). Off until **Calls from
+your computer** is switched on under Tools: the app then makes a 32-byte key (`CallPush.java`, app-private preferences),
+gets its address from Google's push service, and gives both to the computer inside the tunnel.
+
+- **Wake-up.** The computer encrypts who calls and where to connect with that key and sends it through arcflare.net to
+  Firebase Cloud Messaging. `CallPush` opens it; anything else is ignored. Google is not contacted before the switch is
+  on, and no other part of Firebase is in the app.
+- **Line.** `CallLine.java` (plain Java, run against the real hub code in `test/callline.test.js`) connects to the computer
+  at home (`ws://`, encrypted by the app itself) or through its Cloudflare address, with new keys for each connection.
+  The phone rings only after the computer answered there.
+- **Call.** `LiveCallService` (types `phoneCall` and `microphone`) rings and shows Android's own call notification.
+  `CallActivity` is the call's screen: answer, decline, mute, speaker, hang up. It is the **only** screen shown over the
+  lock screen; it has no WebView and no way into the app, and `test/hygiene.test.js` fails if that changes.
+  `LiveCall` holds the sound: the phone's own echo cancelling, earpiece or loudspeaker, and 14 s to change networks.
+- **Permissions** for this: FOREGROUND_SERVICE_PHONE_CALL, MANAGE_OWN_CALLS, VIBRATE, MODIFY_AUDIO_SETTINGS, WAKE_LOCK, and
+  ACCESS_NETWORK_STATE and the push RECEIVE permission from Google's library. That library is under the Android Software
+  Development Kit License where it talks to Google Play services; the Firebase part is Apache-2.0.
+- **Building it in.** CI writes `android/app/google-services.json` from the repository variable `GOOGLE_SERVICES_JSON`.
+  Without it the app builds, and the switch is not shown.
+
+**None of this has run on a phone yet.** Bluetooth headsets are not chosen by the app.
 
 ## Layout
 
@@ -431,7 +455,8 @@ site.
   `allowFileAccess`/`allowContentAccess` off; `importantForAutofill=noExcludeDescendants` on the WebView so the system does
   not offer to save the hub password; only the launcher activity is exported, the template FileProvider is removed,
   the permissions are INTERNET, REQUEST_INSTALL_PACKAGES (its own updates), POST_NOTIFICATIONS, and for calls from
-  agents RECORD_AUDIO, FOREGROUND_SERVICE, FOREGROUND_SERVICE_MICROPHONE and USE_FULL_SCREEN_INTENT (each explained in the manifest); the intent filter is `arcflare://pair` only (no https app links); screenshots and
+  agents RECORD_AUDIO, FOREGROUND_SERVICE, FOREGROUND_SERVICE_MICROPHONE and USE_FULL_SCREEN_INTENT, and those of real calls
+  (above; each explained in the manifest); the intent filter is `arcflare://pair` only (no https app links); screenshots and
   screen recording allowed by default; Tools, "Allow screenshots" off sets `FLAG_SECURE` (no screenshots, blank recents
   thumbnail), kept in app-private preferences and applied before the page loads; system CAs only; minSdk 26; minimum WebView 133.
 - **Cleartext.** `network_security_config.xml` permits cleartext for **every host**. It cannot be limited to private addresses

@@ -45,6 +45,31 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Real calls from the paired computer (LiveCall), which also ring while the app is closed. CallPush gets the
+             wake-up from Google's push service, LiveCallService rings, CallActivity is the call's own screen: the only
+             one that Android may show over a locked phone, and it holds nothing but the call. None is exported. -->
+        <activity
+            android:name=".CallActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:theme="@style/AppTheme.NoActionBar" />
+        <service
+            android:name=".LiveCallService"
+            android:exported="false"
+            android:foregroundServiceType="phoneCall|microphone" />
+        <service
+            android:name=".CallPush"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <!-- Google's push service is not contacted until the person switches calls on (CallPlugin.liveOn). -->
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+
         <!-- The template's FileProvider is removed: nothing in this app shares files. -->
     </application>
 
@@ -64,6 +89,14 @@
     <!-- A call from an agent rings over the lock screen (CallPlugin.ring). Android 14+ may turn it off: it then rings
          as a normal heads-up notification. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
+    <!-- Real calls (LiveCallService, LiveCall): a call of this app's own, its ringing, the earpiece and loudspeaker, and
+         the screen going off at the ear. No access to the phone's own calls. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Android 11+ hides other apps unless asked: the phone's speech recogniser and text-to-speech voice (CallPlugin). -->
     <queries>

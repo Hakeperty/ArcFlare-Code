@@ -21,6 +21,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -43,6 +44,8 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.messaging.FirebaseMessaging;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -75,6 +78,9 @@ import java.util.function.Consumer;
  *   listen({ seconds })        -> { text } ("" when nothing was understood)
  *   stop()                     -> { files: [{ name, size }] }
  *   read({ name, offset, length }) -> { data (base64) }      clear()
+ *
+ * Real calls, which also ring while the app is closed (LiveCall, lib/hub/livecall.js), only need switching on here:
+ *   liveState() -> { available, on, fullScreen }   liveOn() -> { token, key }   liveOff()   liveFullScreen()
  */
 @CapacitorPlugin(
     name = "Call",
@@ -145,8 +151,11 @@ public class CallPlugin extends Plugin {
     // Two tones: "check" (routine calls) and "emergency". Until one is chosen, emergency uses the phone's alarm sound.
     private static boolean emergency(String kind) { return "emergency".equals(kind); }
 
-    private Uri ringtoneUri(String kind) {
-        String s = getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(emergency(kind) ? "ringtone_emergency" : "ringtone", null);
+    private Uri ringtoneUri(String kind) { return tone(getContext(), kind); }
+
+    /** The ringtone chosen for this kind of call; LiveCallService rings with it too. */
+    static Uri tone(Context ctx, String kind) {
+        String s = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(emergency(kind) ? "ringtone_emergency" : "ringtone", null);
         return s != null ? Uri.parse(s) : RingtoneManager.getDefaultUri(emergency(kind) ? RingtoneManager.TYPE_ALARM : RingtoneManager.TYPE_RINGTONE);
     }
 
@@ -237,6 +246,59 @@ public class CallPlugin extends Plugin {
         main.removeCallbacks(ringStop);
         if (ringing != null) { ringing.stop(); ringing = null; }
         NotificationManagerCompat.from(getContext()).cancel(NOTE_ID);
+    }
+
+    // ---- real calls (LiveCall): they also ring while the app is closed ----
+
+    private boolean canPush() {
+        return FirebaseApp.initializeApp(getContext()) != null; // null in a build without google-services.json
+    }
+
+    @PluginMethod
+    public void liveState(PluginCall call) {
+        NotificationManager nm = getContext().getSystemService(NotificationManager.class);
+        JSObject r = new JSObject();
+        r.put("available", canPush());
+        r.put("on", CallPush.key(getContext()) != null);
+        r.put("fullScreen", Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent());
+        call.resolve(r);
+    }
+
+    /** Asks for the microphone, then resolves { token, key } for the page to hand to the paired computer. */
+    @PluginMethod
+    public void liveOn(PluginCall call) {
+        if (getPermissionState("microphone") != PermissionState.GRANTED) { requestPermissionForAlias("microphone", call, "afterLiveMic"); return; }
+        if (!canPush()) { call.reject("This build of the app cannot receive calls while it is closed."); return; }
+        FirebaseMessaging.getInstance().getToken().addOnCompleteListener((t) -> {
+            if (!t.isSuccessful()) { call.reject("Google's push service did not answer. Calls need Google Play services and an internet connection."); return; }
+            JSObject r = new JSObject();
+            r.put("token", t.getResult());
+            r.put("key", CallPush.on(getContext()));
+            call.resolve(r);
+        });
+    }
+
+    @PermissionCallback
+    private void afterLiveMic(PluginCall call) {
+        if (getPermissionState("microphone") != PermissionState.GRANTED) { call.reject("The microphone is off for ArcFlare. Allow it in Android's settings to take calls."); return; }
+        liveOn(call);
+    }
+
+    @PluginMethod
+    public void liveOff(PluginCall call) {
+        boolean was = CallPush.key(getContext()) != null;
+        CallPush.off(getContext()); // from here on a wake-up cannot be opened, whether or not Google is told
+        if (was && canPush()) FirebaseMessaging.getInstance().deleteToken();
+        call.resolve();
+    }
+
+    /** Android 14+: the setting that lets a call fill the screen of a locked phone. */
+    @PluginMethod
+    public void liveFullScreen(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            getActivity().startActivity(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + getContext().getPackageName())));
+        }
+        call.resolve();
     }
 
     // ---- the call ----

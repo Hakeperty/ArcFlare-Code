@@ -1,0 +1,250 @@
+package net.arcflare.app;
+
+import android.content.Context;
+import android.content.Intent;
+import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
+import android.media.AudioFocusRequest;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioRecord;
+import android.media.AudioTrack;
+import android.media.MediaRecorder;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.util.Arrays;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * One real call from the person's own computer: the line (CallLine), its sound, and where it stands. CallPush starts it,
+ * LiveCallService rings and keeps it alive, CallActivity shows it. It rings only once the computer answered on the line,
+ * so a stray or repeated wake-up rings nothing.
+ */
+final class LiveCall implements CallLine.Listener {
+
+    static final String DECLINED = "declined";
+    static final int RINGING = 0, TALKING = 1, ENDED = 2;
+    private static final int MIC_RATE = 16000, VOICE_RATE = 24000;
+    private static final int LOST_MS = 14_000; // the computer waits 15 s for a phone that changes networks
+
+    /** The call that rings or is under way, or null. */
+    static volatile LiveCall current;
+
+    final String from;
+    final boolean emergency;
+    volatile int state = RINGING;
+    volatile String why = "";
+    volatile long answeredAt;
+    volatile boolean speaker, muted;
+
+    private final Context ctx;
+    private final byte[] key;
+    private final String[] urls;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final LinkedBlockingQueue<byte[]> voice = new LinkedBlockingQueue<>();
+    private volatile CallLine line;
+    private volatile Runnable changed;
+    private volatile boolean flush;
+
+    private LiveCall(Context ctx, byte[] key, JSONObject o) throws JSONException {
+        this.ctx = ctx;
+        this.key = key;
+        String name = o.optString("from", "Your computer");
+        from = name.length() > 60 ? name.substring(0, 60) : name;
+        emergency = "emergency".equals(o.optString("kind"));
+        JSONArray u = o.getJSONArray("urls");
+        urls = new String[u.length()];
+        for (int i = 0; i < urls.length; i++) urls[i] = u.getString(i);
+    }
+
+    /** A wake-up arrived. Blocks (on the push service's thread) until the computer answered or cannot be reached. */
+    static void take(Context ctx, byte[] key, String data) {
+        LiveCall c;
+        synchronized (LiveCall.class) {
+            if (current != null) return; // the computer makes one call at a time: this is the same wake-up again
+            try { c = new LiveCall(ctx, key, new JSONObject(CallLine.openPush(key, data))); }
+            catch (GeneralSecurityException | JSONException | RuntimeException e) { return; } // not from the paired computer
+            current = c;
+        }
+        if (!c.connect()) { c.finish("the computer could not be reached"); return; }
+        try {
+            ctx.startForegroundService(new Intent(ctx, LiveCallService.class));
+        } catch (RuntimeException e) { // Android did not let it start: without the service nothing would ring
+            c.finish("Android did not allow the call");
+        }
+    }
+
+    /** What the screen and the notification do when something changed. Runs on the main thread. */
+    void onChange(Runnable r) { changed = r; }
+
+    private void tell() {
+        main.post(() -> {
+            Runnable r = changed;
+            if (r != null) r.run();
+            LiveCallService.update(ctx);
+        });
+    }
+
+    // ---- the line ----
+
+    private boolean connect() {
+        for (String u : urls) {
+            try {
+                // The home network answers at once or not at all.
+                CallLine l = new CallLine(u, key, u.startsWith("ws:") ? 1500 : 8000);
+                line = l;
+                if (state == ENDED) { l.close(); return true; }
+                l.send('j', say(state == TALKING ? "answer" : "ringing"));
+                l.listen(this);
+                return true;
+            } catch (IOException | GeneralSecurityException | RuntimeException e) { /* the next address */ }
+        }
+        return false;
+    }
+
+    private static byte[] say(String t) {
+        return ("{\"t\":\"" + t + "\"}").getBytes(StandardCharsets.UTF_8);
+    }
+
+    @Override
+    public void message(char type, byte[] data) {
+        if (type == 'a' && state == TALKING) voice.add(data);
+        else if (type == 'f') { voice.clear(); flush = true; }
+        else if (type == 'j') {
+            try {
+                JSONObject o = new JSONObject(new String(data, StandardCharsets.UTF_8));
+                if ("end".equals(o.optString("t"))) finish(o.optString("why"));
+            } catch (JSONException e) { /* a newer computer may say things this app does not know */ }
+        }
+    }
+
+    @Override
+    public void closed() {
+        if (state == ENDED) return;
+        long end = SystemClock.elapsedRealtime() + LOST_MS;
+        while (state != ENDED && SystemClock.elapsedRealtime() < end) {
+            if (connect()) return;
+            SystemClock.sleep(500);
+        }
+        finish("the connection was lost");
+    }
+
+    private void later(String t, Runnable then) { // the network may not be used on the main thread
+        new Thread(() -> {
+            try { CallLine l = line; if (l != null) l.send('j', say(t)); } catch (IOException e) { /* closed() sees to it */ }
+            then.run();
+        }, "arcflare-call-say").start();
+    }
+
+    // ---- what the person does ----
+
+    void answer() {
+        synchronized (this) {
+            if (state != RINGING) return;
+            state = TALKING;
+            answeredAt = SystemClock.elapsedRealtime();
+        }
+        later("answer", () -> { });
+        tell();
+    }
+
+    void hangUp() {
+        if (state == ENDED) return;
+        boolean ringing = state == RINGING;
+        later(ringing ? "decline" : "end", () -> finish(ringing ? DECLINED : "you hung up"));
+    }
+
+    void finish(String reason) {
+        synchronized (this) {
+            if (state == ENDED) return;
+            state = ENDED;
+        }
+        why = reason;
+        CallLine l = line;
+        if (l != null) l.close();
+        current = null;
+        tell();
+    }
+
+    void setSpeaker(boolean on) {
+        speaker = on;
+        route(ctx.getSystemService(AudioManager.class));
+    }
+
+    // ---- sound ----
+
+    /** LiveCallService calls this once, when the call is answered and the microphone may be used. */
+    void startSound() {
+        new Thread(this::hear, "arcflare-call-mic").start();
+        new Thread(this::speak, "arcflare-call-voice").start();
+    }
+
+    // shortcut: earpiece or loudspeaker only, add a choice for Bluetooth headsets when someone asks for it.
+    private void route(AudioManager am) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            int want = speaker ? AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
+            for (AudioDeviceInfo d : am.getAvailableCommunicationDevices()) if (d.getType() == want) { am.setCommunicationDevice(d); return; }
+        } else am.setSpeakerphoneOn(speaker);
+    }
+
+    /** The microphone, in pieces of 20 ms. VOICE_COMMUNICATION takes the computer's own voice out of it. */
+    private void hear() {
+        AudioRecord rec = null;
+        try {
+            int min = AudioRecord.getMinBufferSize(MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 3200));
+            rec.startRecording();
+            byte[] b = new byte[640];
+            while (state == TALKING) {
+                int n = rec.read(b, 0, b.length);
+                if (n <= 0) { finish("the microphone stopped"); return; }
+                if (muted) Arrays.fill(b, (byte) 0);
+                CallLine l = line;
+                try { if (l != null) l.send('a', n == b.length ? b : Arrays.copyOf(b, n & ~1)); } catch (IOException e) { /* closed() connects again */ }
+            }
+        } catch (RuntimeException e) { // no permission, or another app holds it
+            finish("the microphone could not be used");
+        } finally {
+            if (rec != null) rec.release();
+        }
+    }
+
+    private void speak() {
+        AudioManager am = ctx.getSystemService(AudioManager.class);
+        AudioTrack t = null;
+        AudioAttributes talk = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
+        AudioFocusRequest quiet = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(talk).build();
+        try {
+            am.requestAudioFocus(quiet); // music stops for the call and goes on after it
+            am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+            route(am);
+            AudioFormat f = new AudioFormat.Builder().setSampleRate(VOICE_RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build();
+            int min = AudioTrack.getMinBufferSize(VOICE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            t = new AudioTrack(talk, f, Math.max(min, VOICE_RATE / 5), AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE); // 100 ms at least
+            t.play();
+            while (state == TALKING) {
+                byte[] b = voice.poll(50, TimeUnit.MILLISECONDS);
+                if (flush) { flush = false; t.pause(); t.flush(); t.play(); }
+                if (b != null) t.write(b, 0, b.length);
+            }
+        } catch (InterruptedException | RuntimeException e) {
+            finish("the sound could not be played");
+        } finally {
+            if (t != null) t.release();
+            if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice(); else am.setSpeakerphoneOn(false);
+            am.setMode(AudioManager.MODE_NORMAL);
+            am.abandonAudioFocusRequest(quiet);
+        }
+    }
+}

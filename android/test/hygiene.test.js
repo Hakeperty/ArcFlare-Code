@@ -102,25 +102,33 @@ test("manifest: allowBackup=false, rules files, networkSecurityConfig, no debugg
   assert.match(m, /android:networkSecurityConfig="@xml\/network_security_config"/);
   assert.doesNotMatch(m, /android:debuggable/);
   assert.doesNotMatch(m, /<provider|<receiver/);
-  // One service: CallService, not exported, microphone type only (keeps an answered call's microphone alive).
+  // CallService, not exported, microphone type only (keeps an answered call's microphone alive), and the two of real
+  // calls: LiveCallService, and CallPush, which Google's library starts inside the app. None exported.
   const services = [...m.matchAll(/<service\b([^>]*)>/g)].map((x) => x[1]);
-  assert.equal(services.length, 1);
+  assert.equal(services.length, 3);
+  assert.match(services[1], /android:name="\.LiveCallService"\s+android:exported="false"\s+android:foregroundServiceType="phoneCall\|microphone"/);
+  assert.match(services[2], /android:name="\.CallPush"\s+android:exported="false"/);
+  assert.match(m, /android:name="firebase_messaging_auto_init_enabled" android:value="false"/, "Google is not contacted until calls are switched on");
   assert.match(services[0], /android:name="\.CallService"/);
   assert.match(services[0], /android:exported="false"/);
   assert.match(services[0], /android:foregroundServiceType="microphone"/);
   assert.equal([...m.matchAll(/android:exported="true"/g)].length, 1);
-  assert.equal([...m.matchAll(/<activity\b/g)].length, 1);
+  const activities = [...m.matchAll(/<activity\b([^>]*)>/g)].map((x) => x[1]);
+  assert.equal(activities.length, 2);
+  assert.match(activities[1], /android:name="\.CallActivity"[\s\S]*android:exported="false"/);
   assert.match(m, /android:exported="true"[\s\S]*<\/activity>/);
   // intent filter: arcflare://pair only, never https app links
   assert.match(m, /<data android:scheme="arcflare" android:host="pair" \/>/);
   assert.doesNotMatch(m, /android:autoVerify|android:scheme="https?"/);
   // INTERNET, REQUEST_INSTALL_PACKAGES (AppUpdaterPlugin), POST_NOTIFICATIONS (NotifierPlugin), RECORD_AUDIO (CallPlugin),
   // FOREGROUND_SERVICE and FOREGROUND_SERVICE_MICROPHONE (CallService), USE_FULL_SCREEN_INTENT (ringing over the lock
-  // screen). Nothing else.
+  // screen). Real calls (LiveCallService, LiveCall): FOREGROUND_SERVICE_PHONE_CALL with MANAGE_OWN_CALLS, VIBRATE,
+  // MODIFY_AUDIO_SETTINGS (earpiece and loudspeaker), WAKE_LOCK (screen off at the ear). Nothing else.
   assert.deepEqual([...m.matchAll(/<uses-permission android:name="([^"]+)"/g)].map((x) => x[1]).sort(),
-    ["android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_MICROPHONE", "android.permission.INTERNET",
+    ["android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_MICROPHONE", "android.permission.FOREGROUND_SERVICE_PHONE_CALL", "android.permission.INTERNET",
+      "android.permission.MANAGE_OWN_CALLS", "android.permission.MODIFY_AUDIO_SETTINGS",
       "android.permission.POST_NOTIFICATIONS", "android.permission.RECORD_AUDIO", "android.permission.REQUEST_INSTALL_PACKAGES",
-      "android.permission.USE_FULL_SCREEN_INTENT"]);
+      "android.permission.USE_FULL_SCREEN_INTENT", "android.permission.VIBRATE", "android.permission.WAKE_LOCK"]);
 });
 
 test("backup rule files exclude every domain", () => {
@@ -179,7 +187,7 @@ test("two apps from one project: chat and agent flavors; only agent changes the 
 
 test("native source lint (greps only, cannot catch an inverted condition): MainActivity and NavPolicy", () => {
   const dir = path.join(native, "java", "net", "arcflare", "app");
-  assert.deepEqual(fs.readdirSync(dir).sort(), ["AppUpdaterPlugin.java", "CallPlugin.java", "CallService.java", "MainActivity.java", "MuLawWav.java", "NavPolicy.java", "NotifierPlugin.java", "OnlineUpdate.java"].concat(["LlamaEngine.java", "LocalAiPlugin.java", "ModelCatalog.java"]).sort(), "no NavGuard plugin any more");
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["AppUpdaterPlugin.java", "CallActivity.java", "CallLine.java", "CallPlugin.java", "CallPush.java", "CallService.java", "LiveCall.java", "LiveCallService.java", "MainActivity.java", "MuLawWav.java", "NavPolicy.java", "NotifierPlugin.java", "OnlineUpdate.java"].concat(["LlamaEngine.java", "LocalAiPlugin.java", "ModelCatalog.java"]).sort(), "no NavGuard plugin any more");
   const main = read(path.join(dir, "MainActivity.java"));
   // CallService: the microphone type only, a refused start caught (Android 14 from the background), never restarted by
   // Android on its own; CallPlugin starts it only while the app is on screen and stops it with the recording.
@@ -315,7 +323,12 @@ test("native source lint: no Android call that needs a permission the manifest d
   const manifests = [];
   for (const set of fs.readdirSync(src)) { const m = path.join(src, set, "AndroidManifest.xml"); if (fs.existsSync(m)) manifests.push(m); }
   assert.ok(manifests.length >= 1, "the manifests were found");
-  for (const f of [...files, ...manifests]) assert.doesNotMatch(read(f), OVER_LOCK, `${path.basename(f)} must not show the app over the lock screen`);
+  // The one exception is CallActivity, the screen of a real call, as in any phone app. It holds only the call: no WebView,
+  // no page, and no way from it into the rest of the app.
+  const call = path.join(src, "main", "java", "net", "arcflare", "app", "CallActivity.java");
+  for (const f of [...files, ...manifests]) if (f !== call) assert.doesNotMatch(read(f), OVER_LOCK, `${path.basename(f)} must not show the app over the lock screen`);
+  assert.match(read(call), /setShowWhenLocked\(true\)/);
+  assert.doesNotMatch(strip(read(call)), /WebView|Bridge|MainActivity|startActivity|new Intent|loadUrl|DISMISS_KEYGUARD|requestDismissKeyguard/, "the call's screen leads nowhere else");
   for (const [permission, api] of Object.entries(NEEDS)) {
     if (manifest.includes("android.permission." + permission + '"')) continue;
     for (const f of files) assert.doesNotMatch(strip(read(f)), api, path.basename(f) + " uses an API that needs " + permission);

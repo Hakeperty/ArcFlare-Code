@@ -112,6 +112,9 @@ const AGENT_EXPORTED = new Map([
   ["net.arcflare.app.ArcRecognitionService", undefined],
 ]);
 
+// Google's push library receives the wake-up for a call here; only Google's own service on the phone may send to it.
+const PUSH_RECEIVER = { name: "com.google.firebase.iid.FirebaseInstanceIdReceiver", permission: "com.google.android.c2dm.permission.SEND" };
+
 /** Returns a list of { ok, what, detail } rows. Pure. */
 function check(s, { mode, pkg = "net.arcflare.app" }) {
   const rows = [];
@@ -131,8 +134,12 @@ function check(s, { mode, pkg = "net.arcflare.app" }) {
   // confirms each install and refuses any APK not signed with this app's key.
   // FOREGROUND_SERVICE(_MICROPHONE): CallService keeps an answered call's microphone alive when the app leaves the screen.
   // USE_FULL_SCREEN_INTENT: a call from an agent rings over the lock screen (CallPlugin.ring).
+  // FOREGROUND_SERVICE_PHONE_CALL to WAKE_LOCK: real calls (LiveCallService, LiveCall, CallActivity).
+  // ACCESS_NETWORK_STATE and c2dm RECEIVE (with WAKE_LOCK): Google's push library, which wakes the closed app for a call.
   const ALLOWED = ["android.permission.INTERNET", "android.permission.REQUEST_INSTALL_PACKAGES", "android.permission.POST_NOTIFICATIONS", "android.permission.RECORD_AUDIO",
-    "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_MICROPHONE", "android.permission.USE_FULL_SCREEN_INTENT", `${pkg}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`];
+    "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_MICROPHONE", "android.permission.USE_FULL_SCREEN_INTENT",
+    "android.permission.FOREGROUND_SERVICE_PHONE_CALL", "android.permission.MANAGE_OWN_CALLS", "android.permission.VIBRATE", "android.permission.MODIFY_AUDIO_SETTINGS",
+    "android.permission.WAKE_LOCK", "android.permission.ACCESS_NETWORK_STATE", "com.google.android.c2dm.permission.RECEIVE", `${pkg}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`];
   const extra = s.permissions.filter((p) => !ALLOWED.includes(p));
   ok(s.permissions.includes("android.permission.INTERNET"), "the INTERNET permission is requested", "");
   ok(extra.length === 0, "no other permissions are requested", extra.join(", "));
@@ -141,7 +148,8 @@ function check(s, { mode, pkg = "net.arcflare.app" }) {
   // "exported" here means exported=true, or a filter with no exported attribute at all (old default).
   const exported = s.components.filter((c) => c.exported === true || (c.exported === undefined && c.filters.length > 0));
   const agentOk = (c) => pkg === "net.arcflare.app.agent" && c.tag === "service" && AGENT_EXPORTED.has(c.name) && c.permission === AGENT_EXPORTED.get(c.name);
-  const unexpected = exported.filter((c) => c.name !== "net.arcflare.app.MainActivity" && !KNOWN_EXPORTED.has(c.name) && !agentOk(c));
+  const pushOk = (c) => c.tag === "receiver" && c.name === PUSH_RECEIVER.name && c.permission === PUSH_RECEIVER.permission;
+  const unexpected = exported.filter((c) => !pushOk(c) && c.name !== "net.arcflare.app.MainActivity" && !KNOWN_EXPORTED.has(c.name) && !agentOk(c));
   ok(exported.some((c) => c.name === "net.arcflare.app.MainActivity"), "the launcher activity exists and is exported", "");
   ok(unexpected.length === 0, "nothing else is exported", unexpected.map((c) => `${c.tag} ${c.name}`).join(", "));
   const callService = s.components.find((c) => c.tag === "service" && c.name === "net.arcflare.app.CallService");

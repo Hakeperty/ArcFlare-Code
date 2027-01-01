@@ -319,6 +319,7 @@
   async function forgetAll() {
     show("v-boot"); $("boot-text").textContent = "Forgetting this computer...";
     var res;
+    try { var calls = Native.call && Native.call(); if (calls) await calls.liveOff(); } catch (e) { /* an app without calls has none to switch off */ }
     try { res = await Store.wipeAll({ clearCookies: Native.clearCookies }); }
     catch (e) { res = { ok: false, failed: ["unexpected error"] }; }
     if (!res.ok) {

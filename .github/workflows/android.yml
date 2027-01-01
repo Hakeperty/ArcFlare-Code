@@ -78,6 +78,13 @@ jobs:
         working-directory: android
         run: npx --no-install cap sync android
 
+      # Google's push service (calls that ring while the app is closed). The file is no secret: it is inside every APK.
+      # Without the variable, as in a fork, the app builds and works without that switch.
+      - name: Write google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ vars.GOOGLE_SERVICES_JSON }}
+        run: if [ -n "$GOOGLE_SERVICES_JSON" ]; then printf '%s' "$GOOGLE_SERVICES_JSON" > android/android/app/google-services.json; fi
+
       - name: Build debug and unsigned release APKs of both apps
         working-directory: android/android
         # The same increasing version code as scripts/build-apk.js (minutes since 2026-01-01 UTC): Android refuses to
@@ -156,6 +163,13 @@ jobs:
       - name: Sync Capacitor
         working-directory: android
         run: npx --no-install cap sync android
+
+      # Google's push service (calls that ring while the app is closed). The file is no secret: it is inside every APK.
+      # Without the variable, as in a fork, the app builds and works without that switch.
+      - name: Write google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ vars.GOOGLE_SERVICES_JSON }}
+        run: if [ -n "$GOOGLE_SERVICES_JSON" ]; then printf '%s' "$GOOGLE_SERVICES_JSON" > android/android/app/google-services.json; fi
 
       # Decoded last, right before the signing build, so no earlier step can see the file. Never echoed.
       - name: Decode release keystore

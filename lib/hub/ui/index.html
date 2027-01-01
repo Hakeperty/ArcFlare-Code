@@ -245,6 +245,20 @@
           </div>
           <p id="phone-note" class="dev-meta sub" hidden></p>
         </div>
+        <!-- This phone only (CallPlugin.liveOn): hidden in a browser and in an app built without Google's push service -->
+        <div id="live-card" class="card arc-card" hidden>
+          <div class="dev-top phone-top">
+            <div class="dev-body">
+              <p class="dev-name">Calls from your computer</p>
+              <p class="dev-meta sub">Your computer can ring this phone and talk with you, also when the app is closed. Google's push service wakes the app and learns only that something arrived. The talk goes encrypted between this phone and your computer.</p>
+            </div>
+            <label class="switch"><input id="live-on" type="checkbox" role="switch" aria-label="Calls from your computer"><span class="switch-ui" aria-hidden="true"></span></label>
+          </div>
+          <div id="live-full-row" class="hours-row" hidden>
+            <p class="dev-meta ringtone-name">Android shows calls only as a small notice now.</p>
+            <button id="live-full" class="btn outline sm" type="button">Allow full screen</button>
+          </div>
+        </div>
         <!-- This phone only (NotifierPlugin.screenshots): hidden in a browser -->
         <div id="screen-card" class="card arc-card" hidden>
           <div class="dev-top phone-top">

@@ -82,6 +82,11 @@
         stop: function () { return p.stop(); },
         read: function (o) { return p.read({ name: o.name, offset: o.offset, length: o.length }); },
         clear: function () { return p.clear(); },
+        // Real calls, which also ring while the app is closed: liveState() -> { available, on, fullScreen }, liveOn() -> { token, key }.
+        liveState: function () { return p.liveState(); },
+        liveOn: function () { return p.liveOn(); },
+        liveOff: function () { return p.liveOff(); },
+        liveFullScreen: function () { return p.liveFullScreen(); },
       };
     },
     appUpdater: function () {
