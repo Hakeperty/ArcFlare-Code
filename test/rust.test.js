@@ -693,6 +693,30 @@ test("run loads a model with the same settings, and gives up the same things unt
   const cpu = await both({ free: 500, limit: "1 1" });
   assert.strictEqual(cpu.asked.out, "c=8192 ub=512 gpu=auto\n");
 
+  // A mixture-of-experts model that is too big for the card is streamed, when that is switched on and llama.cpp can.
+  const on = { stream: "on" };
+  const moe = (more) => both({ model: "moe-9b", free: 500, cfg: on, ...more });
+  assert.ok(!/moe-cache/.test((await moe()).preset));
+  put(".arcflare/limit", "1 1");
+  assert.match((await chatBoth(["run", "moe-9b"], [])).out, /on the CPU[^]*a newer llama\.cpp can stream it/);
+  await run(process.execPath, [JS, "stop"]);
+  put(".arcflare/help", "--moe-cache-fit   pick the MoE cache arguments");
+  const streamed = await moe();
+  assert.strictEqual(streamed.asked.out, "c=16384 ub= gpu=99\n");
+  assert.match(streamed.preset, /moe-cache-fit = true/);
+  assert.match((await moe({ cfg: { ...on, ubatch: 700 } })).preset, /ub = 700\nb = 2048\njinja = true\nmoe-cache-fit/);
+  for (const same of [{ cfg: {} }, { cfg: { stream: "off" } }, { free: 90 * GB }, { model: "fit-9b" }]) assert.ok(!/moe-cache/.test((await moe(same)).preset), JSON.stringify(same));
+  const back = await moe({ limit: "1 1" }); // it does not load streamed either: the usual way
+  assert.strictEqual(back.tries[0], "load c=16384 ub=");
+  assert.strictEqual(back.asked.out, "c=8192 ub=512 gpu=auto\n");
+  assert.ok(!/moe-cache/.test(back.preset));
+  put(".arcflare/config.json", JSON.stringify({ port, backend: null, ...on }));
+  assert.match((await chatBoth(["run", "moe-9b"], [])).out, /could not stream it/);
+  fs.rmSync(path.join(af, "limit"));
+  assert.match((await chatBoth(["run", "moe-9b"], [])).out, /read from memory or the SSD/);
+  await run(process.execPath, [JS, "stop"]);
+  fs.rmSync(path.join(af, "help"));
+
   put(".arcflare/models/Other-9B.basalt", "x"); // another engine's file is not given to llama-server
   assert.match((await same(["run", "other-9b", "q"])).err, /needs another engine: arcflare engine basalt/);
 });
