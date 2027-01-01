@@ -125,9 +125,11 @@ account wrote them. Somebody with write access can edit your issue, and then wha
 - On your computer the changed files are only read, after the container is gone. Links are not followed, and git is not run on
   the folder, because git settings that a model wrote could start a program.
 - Your token only makes a new branch, a draft pull request and a comment. No branch that exists is changed.
-- Changes in `.github` are refused. **But a workflow or a hosting service that runs on every branch runs the model's code**,
+- Changes to hidden files and folders are refused, except `.gitignore`: workflows, and settings such as `.claude`, `.husky` and
+  `.npmrc`, can start programs. **But a workflow or a hosting service that runs on every branch runs the model's code**,
   with whatever secrets that run has. Text by strangers in the issue can steer that code. Before you write `/arc do` on
   something a stranger wrote, read it, and keep secrets out of runs on branches that are not merged.
+  For a standby issue the model only gets your own text and comments.
 - Read a pull request by a model as you would one by a stranger.
 
 ## Recommendations

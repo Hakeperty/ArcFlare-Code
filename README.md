@@ -852,12 +852,14 @@ that begins with one of these lines, and the task below it:
 
 When nobody has changed that issue or commented on it for that long, the model does the task. So whoever normally does it changes the
 issue each time, and then your computer stays out of it. `every` goes on, but waits while its last pull request is open. `after` makes one pull request.
+Comments by others on such an issue count as activity, but the model does not get to read them.
 
 - Without `--reviewer`, the pull request is under your own name. With it, that account opens it and needs the right to change
   code. The commit is in your name either way.
 - The sandbox reaches no website. `--allow a.com,b.org` opens some, for example to install packages. What is in the
   repository can then be sent there too.
-- Changes in `.github` are left out, because a workflow can use the repository's secrets. So are links and files over 5 MB.
+- Changes to hidden files and folders, such as `.github` and `.claude`, are left out (not `.gitignore`), because they can start
+  programs. So are links and files over 5 MB.
   Files that look like keys (`.env`, `*.pem`, `*.jks` and such) are removed from the copy before the model sees it.
 - A task ends after an hour or 150 steps. Meanwhile nothing else is answered. More than 200 changed files are not sent.
 - Other programs of yours, such as GitHub Actions or a preview of your site, may run the code of the new branch.

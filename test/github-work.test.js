@@ -26,7 +26,8 @@ function hub({ comments = [], issues = [], pulls = [], head = { ref: "fix", repo
     if (p === "/repos/o/r/issues/7") return { data: { title: "Add a door", body: "/arc after 2 hours\nIt must open.", user: ME } };
     if (p === "/repos/o/r/issues/8") return { data: { title: "Half a door", body: "", user: ME, pull_request: {} } };
     if (p === "/repos/o/r/pulls/8") return { data: { mergeable: true, state: "open", changed_files: 0, head, base: { ref: "main" } } };
-    if (p === "/repos/o/r/pulls/8/files" || p === "/repos/o/r/issues/7/comments") return { data: [] };
+    if (p === "/repos/o/r/pulls/8/files") return { data: [] };
+    if (p === "/repos/o/r/issues/7/comments") return { data: [{ user: { id: 5, login: "x" }, body: "stranger says" }, { user: ME, body: "owner says" }] };
     if (p === "/repos/o/r") return { data: { default_branch: "main" } };
     if (/^\/repos\/o\/r\/branches\/(main|fix)$/.test(p)) return { data: { commit: { sha: "base", commit: { tree: { sha: "tree" } } } } };
     if (p === "/repos/o/r/tarball/base") return { data: Buffer.from("tar") };
@@ -126,6 +127,7 @@ test("standby: a due issue is worked on, once per look, and a repeated one is no
   await github.round(opts);
   const prs = h.sent.filter((s) => s.path.endsWith("/pulls"));
   assert.equal(prs.length, 1);
+  assert.ok(done.prompt.includes("owner says") && !done.prompt.includes("stranger says"), "nobody read what strangers wrote");
   assert.match(prs[0].body.body, /^For #7\./);
 });
 
@@ -141,7 +143,7 @@ test("github work: only plain files inside the folder are sent, never a workflow
     fs.symlinkSync(path.join(secret, "key"), path.join(dir, "link"));
     fs.symlinkSync(secret, path.join(dir, "folder"), "junction");
   } catch { links = false; }   // Windows without the right to make links
-  const bad = [".github/workflows/x.yml", ".GitHub/x", "src/.git/config", "../key", "src//a.js", ...(links ? ["link", "folder/key"] : []), "gone"];
+  const bad = [".github/workflows/x.yml", ".GitHub/x", ".claude/settings.json", "src/.npmrc", "src/.git/config", "../key", "src//a.js", ...(links ? ["link", "folder/key"] : []), "gone"];
   const { files, left } = gw.collect(dir, ["M\tsrc/a.js", "D\told.js", ...bad.map((b) => `A\t${b}`)].join("\n") + "\n");
   assert.deepEqual(files.map((f) => [f.path, f.content && f.content.toString()]), [["src/a.js", "a"], ["old.js", null]]);
   assert.deepEqual(left, bad);
