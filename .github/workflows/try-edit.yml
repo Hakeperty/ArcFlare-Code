@@ -1,0 +1,58 @@
+# Temporary: arcflare gen edit with a real vision model and real CC0 footage. Removed before the merge.
+name: try-edit
+on:
+  push:
+    branches: ["claude/project-thread-deznro"]
+    paths: [".github/workflows/try-edit.yml"]
+permissions:
+  contents: read
+jobs:
+  edit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && ffmpeg -version | head -1
+      - name: Footage (CC0, Wikimedia Commons)
+        run: |
+          mkdir -p clips && cat > /tmp/find.mjs <<'JS'
+          import fs from "fs"; import { execFileSync } from "child_process";
+          const head = { "User-Agent": "video-edit-test/1.0" };
+          for (const [name, q] of [["waves", "sea waves beach"], ["train", "train passing"], ["lake", "mountain lake"], ["street", "street traffic city"], ["bird", "bird feeding"], ["river", "waterfall"]]) {
+            const u = new URL("https://commons.wikimedia.org/w/api.php");
+            u.search = new URLSearchParams({ action: "query", format: "json", generator: "search", gsrnamespace: 6, gsrlimit: 40, gsrsearch: `filetype:video haswbstatement:P275=Q6938433 ${q}`, prop: "videoinfo", viprop: "url|size|extmetadata|derivatives" });
+            const j = await (await fetch(u, { headers: head })).json();
+            const all = Object.values(j.query?.pages || {}).sort((a, b) => a.index - b.index).map((p) => ({ t: p.title, v: p.videoinfo?.[0] })).filter((x) => x.v);
+            const ok = all.filter(({ v }) => /cc0/i.test(v.extmetadata?.LicenseShortName?.value || "") && v.duration >= 6 && v.duration <= 60 && v.height >= 720 && v.width > v.height);
+            console.log(name, "found", all.length, "usable", ok.length);
+            const c = ok[0]; if (!c) continue;
+            const d = (c.v.derivatives || []).filter((x) => /webm/.test(x.type) && x.height >= 700 && x.height <= 1100).sort((a, b) => a.height - b.height)[0];
+            const r = await fetch(d ? d.src : c.v.url, { headers: head });
+            if (!r.ok) { console.log("  download", r.status); continue; }
+            fs.writeFileSync(`clips/${name}.webm`, Buffer.from(await r.arrayBuffer()));
+            const line = `${name}.webm | ${c.t} | ${c.v.extmetadata.LicenseShortName.value} | ${c.v.duration}s ${c.v.width}x${c.v.height} | ${c.v.descriptionurl}`;
+            console.log("  " + line); fs.appendFileSync("clips/SOURCES.txt", line + "\n");
+          }
+          JS
+          node /tmp/find.mjs; ls -la clips
+      - name: Engine and model
+        run: |
+          node bin/arcflare.js engine install --yes < /dev/null || node bin/arcflare.js engine install < /dev/null
+          node bin/arcflare.js pull Qwen/Qwen3-VL-4B-Instruct-GGUF:Q4_K_M
+          node bin/arcflare.js ls
+      - name: Edits
+        run: |
+          mkdir -p out && cd clips
+          A="node ../bin/arcflare.js gen edit"
+          time $A "a calm 20 second nature film with a title, no traffic" *.webm -o ../out/nature.mp4 | tee ../out/nature.txt
+          time $A "a fast vertical teaser for social media, about 12 seconds, with short captions" *.webm -o ../out/teaser.mp4 | tee ../out/teaser.txt
+          time $A "gör en svartvit film på 15 sekunder om vatten, med svensk titel" *.webm -o ../out/vatten.mp4 | tee ../out/vatten.txt
+      - if: always()
+        run: |
+          cp clips/SOURCES.txt out/ || true
+          tail -50 ~/.arcflare/*.log || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: edits, path: out, retention-days: 3 }
