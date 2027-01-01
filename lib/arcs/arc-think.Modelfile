@@ -5,7 +5,7 @@
 # arcflare: group general
 # arcflare: base phi4-mini unsloth/Phi-4-mini-instruct-GGUF:Q4_K_M 3GB MIT
 # arcflare: base granite-4.2-8b ibm-granite/granite-4.2-8b-GGUF:Q4_K_M 7GB Apache-2.0
-# arcflare: base gpt-oss ggml-org/gpt-oss-20b-GGUF 14GB Apache-2.0
+# arcflare: base gpt-oss ggml-org/gpt-oss-20b-GGUF:MXFP4 14GB Apache-2.0
 # arcflare: base qwen3-30b-a3b-thinking-2507 unsloth/Qwen3-30B-A3B-Thinking-2507-GGUF:Q4_K_M 20GB Apache-2.0
 
 FROM unsloth/Qwen3-30B-A3B-Thinking-2507-GGUF:Q4_K_M
