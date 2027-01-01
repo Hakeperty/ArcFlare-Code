@@ -76,9 +76,15 @@ fn prepare(cfg: &Value, exe: &Path, model: &Model) -> (String, u64) {
                 spin = Some(ui::Spinner::new(&format!("loading {name} @ {} ctx…", ui::tokens(ctx as f64))));
                 return;
             }
-            load::Step::Loaded(ctx, on_cpu) => format!("{} loaded at {} context{}{}", ui::green(ui::sym().ok), ui::accent(&ui::tokens(ctx as f64)),
+            load::Step::Loaded(ctx, how) => format!("{} loaded at {} context{}{}", ui::green(ui::sym().ok), ui::accent(&ui::tokens(ctx as f64)),
                 planned.filter(|&p| p > ctx).map_or(String::new(), |p| ui::dim(&format!("  (reduced from {} — device could not fit it)", ui::tokens(p as f64)))),
-                if on_cpu { ui::dim("\n  part of the model runs on the CPU, so replies are slower") } else { String::new() }),
+                match how {
+                    load::How::Card => String::new(),
+                    load::How::Streamed => ui::dim("\n  too big for the GPU: the rest is read from memory or the SSD, so replies are slower"),
+                    load::How::Cpu { old_engine } => ui::dim("\n  part of the model runs on the CPU, so replies are slower")
+                        + &if old_engine { ui::dim("\n  a newer llama.cpp can stream it from memory or the SSD: arcflare engine install") } else { String::new() },
+                }),
+            load::Step::NoStream => format!("{dot} could not stream it — loading it the usual way"),
             load::Step::SmallerBatch => format!("{dot} did not fit — retrying with a smaller batch, same context"),
             load::Step::OnCpu => format!("{dot} too big for the GPU — retrying with part of the model on the CPU"),
             load::Step::LessContext(ctx) => format!("{dot} did not fit — retrying at {}", ui::tokens(ctx as f64)),
