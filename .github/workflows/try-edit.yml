@@ -1,4 +1,4 @@
-# Temporary: arcflare gen edit with a real vision model and real CC0 footage. Removed before the merge.
+# Temporary, third run: arcflare gen edit with a real vision model and real CC0 footage. Removed before the merge.
 name: try-edit
 on:
   push:
@@ -52,7 +52,7 @@ jobs:
         run: |
           set -o pipefail; mkdir -p out && cd clips
           A="node ../bin/arcflare.js gen edit"
-          time $A "a calm 20 second nature film with a title, no traffic" *.webm -o ../out/nature.mp4 | tee ../out/nature.txt
+          time $A "a calm 20 second nature film with a title, no trains, streets or cars" *.webm -o ../out/nature.mp4 | tee ../out/nature.txt
           time $A "a fast vertical teaser for social media, about 12 seconds, that shows a bit of everything, with short captions" *.webm -o ../out/teaser.mp4 | tee ../out/teaser.txt
           time $A "gör en svartvit film på 15 sekunder med svensk titel" *.webm -o ../out/vatten.mp4 | tee ../out/vatten.txt
       - if: always()
