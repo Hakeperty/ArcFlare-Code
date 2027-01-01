@@ -49,6 +49,7 @@ test("a plan is checked: unknown and repeated shots go, numbers are kept in rang
   assert.deepStrictEqual(p.shots.map((s) => [s.shot.id, s.seconds, s.speed, s.caption]), [[2, 0, 1, ""], [1, 0, 2, "a b"]]);
   assert.deepStrictEqual([p.style, p.shape], ["clean", "tall"]);
   assert.deepStrictEqual(E.readPlan(answer({ leave_out: [1], shots: use(1, 2) }), shots).shots.map((s) => s.shot.id), [2], "a shot that does not fit stays out");
+  assert.deepStrictEqual(E.readPlan(answer({ leave_out: [1, 2], shots: use(2) }), shots).shots.map((s) => s.shot.id), [2], "leaving out everything is not an answer");
   assert.throws(() => E.readPlan(answer({ shots: use(9) }), shots), /no shot from the list/);
   assert.throws(() => E.readPlan("I cannot do that", shots), /not JSON/);
 });
