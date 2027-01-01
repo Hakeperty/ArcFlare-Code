@@ -85,6 +85,15 @@ test("silent pauses are taken out of speech, and the rest stays in order", () =>
   assert.deepStrictEqual(t.map((p) => [+p.from.toFixed(2), +p.secs.toFixed(2), p.join]), [[0, 3.15, "dissolve"], [4.85, 5.15, "cut"]]);
 });
 
+test("one long take is not dissolved into itself, and dissolves do not change the length", () => {
+  const shots = [shot(1, 0, 8, { sound: true }), shot(2, 8, 16, { sound: true }), shot(3, 30, 38, { sound: true })];
+  const made = (o) => E.timeline(E.readPlan(answer({ join: "dissolve", shots: use(1, 2, 3), ...o }), shots));
+  assert.deepStrictEqual(made({}).map((p) => p.join), ["dissolve", "cut", "dissolve"]);
+  const short = made({ length: 6, shots: [...use(1, 2), { ...use(3)[0], seconds: 0.5 }] });
+  assert.ok(short.every((p) => p.join === "dissolve" && p.secs > 1.19));
+  assert.ok(Math.abs(short.reduce((s, p) => s + p.secs, 0) - 1 - 6) < 0.01);
+});
+
 test("captions wait until the title is gone", () => {
   const piece = (at, secs, caption) => ({ at, secs, caption, item: {} });
   const on = (title) => E.textFilters([piece(0, 2, "one"), piece(2, 2, "two"), piece(4, 2, "three")], { style: "punchy", title }, { work: dir, width: 1080, height: 1920 })
