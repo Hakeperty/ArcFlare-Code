@@ -148,8 +148,11 @@ impl<'a> File<'a> {
 /// The model's file, or all its parts in order, and its eyes if it has them.
 fn pick<'a>(all: &[File<'a>], tag: &str) -> Result<Vec<File<'a>>, String> {
     let ggufs = all.iter().filter(|f| f.name.to_lowercase().ends_with(".gguf"));
-    let (eyes, main): (Vec<File>, Vec<File>) = ggufs.partition(|f| { let n = f.name.to_lowercase(); n.contains("/mmproj") || models::has_mmproj(&n) });
+    let (eyes, mut main): (Vec<File>, Vec<File>) = ggufs.partition(|f| { let n = f.name.to_lowercase(); n.contains("/mmproj") || models::has_mmproj(&n) });
     if main.is_empty() { return Err("this repo has no GGUF files".into()); }
+    // A draft model (eagle3, mtp-) only when the tag names it or the repo has nothing else.
+    let draft = |f: &File| models::is_auxiliary(base(f.name));
+    if !models::is_auxiliary(tag) && !main.iter().all(draft) { main.retain(|f| !draft(f)); }
     // Of two with the same quant, the one that is not in a folder.
     let hit = main.iter().filter(|f| has_tag(f.name, if tag.is_empty() { "Q4_K_M" } else { tag })).min_by_key(|f| f.name.matches('/').count());
     let first = match hit {

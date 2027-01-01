@@ -98,7 +98,7 @@ arcflare doctor
   ✓ Hermes         ...\hermes\bin\hermes.exe
   ✓ Hermes Desktop ...\hermes\bin\hermes.exe
   ✓ Codex CLI      ...\hermes\node\codex
-  ✓ mcp server    26 tools · arcflare mcp
+  ✓ mcp server    47 tools · arcflare mcp
   ✓ blender       C:\Program Files\Blender Foundation\Blender 5.2\blender.exe
   · blender bridge port 9886 — not running (headless still works)
   · server        stopped
