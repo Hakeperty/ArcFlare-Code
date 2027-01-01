@@ -105,6 +105,17 @@ test("a request goes out under the allowed site's own name, whatever the sandbox
   } finally { out.close(); site.closeAllConnections(); site.close(); }
 });
 
+test("an answer that cannot be passed on ends that request only", async () => {
+  // Status 99 is read by Node's client and refused by its server.
+  const site = net.createServer((s) => { s.on("error", () => {}); s.once("data", () => s.end("HTTP/1.1 099 Odd\r\nContent-Length: 0\r\n\r\n")); });
+  const sitePort = await listen(site);
+  const out = await wayOut(new Policy({ allow: ["example.com"], lookup: PUBLIC, dial: () => net.connect(sitePort, "127.0.0.1") }));
+  try {
+    await assert.rejects(fetchVia(out.port, "http://example.com/"));
+    assert.equal((await fetchVia(out.port, "http://other.com/")).status, 403, "the way out still works");
+  } finally { out.close(); site.close(); }
+});
+
 test("an allowed name that leads to this network is not dialled", async () => {
   const policy = new Policy({ allow: ["example.com"], lookup: async () => [{ address: "93.184.216.34" }, { address: "192.168.1.1" }], dial: () => assert.fail("dialled") });
   const out = await wayOut(policy);
