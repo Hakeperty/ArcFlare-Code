@@ -20,23 +20,28 @@ jobs:
           mkdir -p clips && cat > /tmp/find.mjs <<'JS'
           import fs from "fs"; import { execFileSync } from "child_process";
           const head = { "User-Agent": "video-edit-test/1.0" };
-          for (const [name, q] of [["waves", "sea waves beach"], ["train", "train passing"], ["lake", "mountain lake"], ["street", "street traffic city"], ["bird", "bird feeding"], ["river", "waterfall"]]) {
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          for (const [name, q] of [["waves", "waves beach"], ["train", "train"], ["lake", "lake"], ["street", "street"], ["bird", "bird"], ["waterfall", "waterfall"], ["snow", "snow"], ["flowers", "flowers bee"]]) {
             const u = new URL("https://commons.wikimedia.org/w/api.php");
-            u.search = new URLSearchParams({ action: "query", format: "json", generator: "search", gsrnamespace: 6, gsrlimit: 40, gsrsearch: `filetype:video haswbstatement:P275=Q6938433 ${q}`, prop: "videoinfo", viprop: "url|size|extmetadata|derivatives" });
-            const j = await (await fetch(u, { headers: head })).json();
+            u.search = new URLSearchParams({ action: "query", format: "json", generator: "search", gsrnamespace: 6, gsrlimit: 50, gsrsearch: `filetype:video "CC-Zero" ${q}`, prop: "videoinfo", viprop: "url|size|extmetadata|derivatives" });
+            const res = await fetch(u, { headers: head }), body = await res.text();
+            let j = {}; try { j = JSON.parse(body); } catch {}
+            if (!j.query) console.log(name, res.status, body.slice(0, 300));
             const all = Object.values(j.query?.pages || {}).sort((a, b) => a.index - b.index).map((p) => ({ t: p.title, v: p.videoinfo?.[0] })).filter((x) => x.v);
             const ok = all.filter(({ v }) => /cc0/i.test(v.extmetadata?.LicenseShortName?.value || "") && v.duration >= 6 && v.duration <= 60 && v.height >= 720 && v.width > v.height);
             console.log(name, "found", all.length, "usable", ok.length);
-            const c = ok[0]; if (!c) continue;
+            ok.slice(0, 8).forEach((c) => console.log("    ", c.t, c.v.duration, c.v.height));
+            const c = ok[0]; if (!c) { await wait(2000); continue; }
             const d = (c.v.derivatives || []).filter((x) => /webm/.test(x.type) && x.height >= 700 && x.height <= 1100).sort((a, b) => a.height - b.height)[0];
             const r = await fetch(d ? d.src : c.v.url, { headers: head });
             if (!r.ok) { console.log("  download", r.status); continue; }
             fs.writeFileSync(`clips/${name}.webm`, Buffer.from(await r.arrayBuffer()));
             const line = `${name}.webm | ${c.t} | ${c.v.extmetadata.LicenseShortName.value} | ${c.v.duration}s ${c.v.width}x${c.v.height} | ${c.v.descriptionurl}`;
             console.log("  " + line); fs.appendFileSync("clips/SOURCES.txt", line + "\n");
+            await wait(2000);
           }
           JS
-          node /tmp/find.mjs; ls -la clips
+          node /tmp/find.mjs; ls -la clips; test $(ls clips/*.webm | wc -l) -ge 3
       - name: Engine and model
         run: |
           node bin/arcflare.js engine install --yes < /dev/null || node bin/arcflare.js engine install < /dev/null
@@ -44,7 +49,7 @@ jobs:
           node bin/arcflare.js ls
       - name: Edits
         run: |
-          mkdir -p out && cd clips
+          set -o pipefail; mkdir -p out && cd clips
           A="node ../bin/arcflare.js gen edit"
           time $A "a calm 20 second nature film with a title, no traffic" *.webm -o ../out/nature.mp4 | tee ../out/nature.txt
           time $A "a fast vertical teaser for social media, about 12 seconds, with short captions" *.webm -o ../out/teaser.mp4 | tee ../out/teaser.txt
