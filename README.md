@@ -134,6 +134,7 @@ arcflare doctor
 | `arcflare gen` | 3D generation models (Hunyuan3D, TripoSR) and whether they are ready |
 | `arcflare gen setup <model>` | Install a generator (`--torch cuda\|cpu\|rocm`, `--torch-from <python>`, `--texture`) |
 | `arcflare gen 3d <image>` | Image → `.glb` mesh; `--prompt "…"` for text → mesh |
+| `arcflare gen edit "prompt" <clips>` | Your own video clips → one edited `.mp4`, planned by a local model (needs ffmpeg) |
 | `arcflare gen tts "text"` | Text → `.wav` speech (Qwen3-TTS, Kokoro, Chatterbox, VoxCPM2, OuteTTS) |
 | `arcflare shop [search]` | Browse the model hub: what fits your GPU, and download it (`--fits`, `--cat`, `--json`, `show <model>`); the exit code is 1 when nothing matches |
 | `arcflare shop best` | Download the general model that suits this GPU (`--dry-run` only says which) |
