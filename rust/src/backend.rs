@@ -146,6 +146,27 @@ pub fn choose(cfg: &Value) -> Option<Build> {
     (at < all.len()).then(|| all.swap_remove(at))
 }
 
+/// Whether the device is a graphics card with memory of its own. The same names as OWN_MEMORY in lib/backend.js:
+/// only those that are certainly a card.
+fn card(name: &str) -> bool {
+    let n = name.to_ascii_lowercase().replace("(tm)", "");
+    let words: Vec<&str> = n.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    if ["geforce", "quadro", "tesla ", "instinct"].iter().any(|k| n.contains(k)) { return true; }
+    words.windows(2).any(|w| match w[0] {
+        "rtx" => w[1].starts_with(|c: char| c.is_ascii_digit()) || w[1] == "pro" || (w[1].starts_with('a') && w[1][1..].starts_with(|c: char| c.is_ascii_digit())),
+        "rx" => { let d: String = w[1].chars().take_while(char::is_ascii_digit).collect(); d.len() == 4 || (d.len() == 3 && (d.starts_with('4') || d.starts_with('5')) && d.ends_with('0')) }
+        "arc" => ["a310", "a370", "a380", "a530", "a570", "a580", "a730", "a750", "a770", "b570", "b580"].contains(&w[1]),
+        "pro" if w[1].starts_with('w') => n.contains("radeon pro w") && w[1][1..].starts_with(|c: char| c.is_ascii_digit()),
+        "pro" => ["b50", "b60", "b65", "b70"].contains(&w[1]) && n.contains("arc"),
+        _ => false,
+    })
+}
+
+/// Whether the build that is used has its device's memory to itself.
+pub fn own_memory(cfg: &Value) -> bool {
+    choose(cfg).is_some_and(|b| b.found["devices"][0]["name"].as_str().is_some_and(card))
+}
+
 /// Bytes of memory to plan a model with.
 pub fn free_bytes(cfg: &Value) -> f64 { Some(free_now(cfg)).filter(|&n| n > 0.0).unwrap_or_else(free_memory) }
 
@@ -268,6 +289,14 @@ mod tests {
         let d = device("  Vulkan0: AMD Radeon 890M (RADV STRIX) (46522 MiB, 45000 MiB free)").unwrap();
         assert_eq!(d, json!({ "handle": "Vulkan0", "name": "AMD Radeon 890M (RADV STRIX)", "totalMiB": 46522, "freeMiB": 45000 }));
         for bad in ["Available devices:", "CUDA0: x (12 MiB)", ": x (1 MiB, 1 MiB free)", "a b: x (1 MiB, 1 MiB free)", ""] { assert_eq!(device(bad), None, "{bad}"); }
+    }
+
+    #[test]
+    fn only_a_card_has_memory_of_its_own() {
+        for yes in ["NVIDIA GeForce RTX 4090", "NVIDIA RTX A6000", "NVIDIA RTX PRO 6000", "Tesla T4", "AMD Radeon RX 7900 XTX (RADV NAVI31)", "AMD Radeon RX 6700M",
+            "AMD Radeon RX 580 Series", "AMD Radeon PRO W7900", "Intel(R) Arc(TM) A770 Graphics", "Intel(R) Arc(TM) B580 Graphics", "Intel Arc Pro B60"] { assert!(card(yes), "{yes}"); }
+        for no in ["AMD Radeon(TM) Graphics", "AMD Radeon 890M (RADV STRIX)", "AMD Radeon RX Vega 11 Graphics", "AMD Radeon 8060S Graphics", "Intel(R) Arc(TM) Graphics",
+            "Intel(R) Arc(TM) 140V GPU", "Intel Arc B390", "Apple M3 Max", "NVIDIA Tegra Orin", "NVIDIA GB10", "llvmpipe (LLVM 20.1.2, 256 bits)", ""] { assert!(!card(no), "{no}"); }
     }
 
     #[cfg(target_os = "linux")]

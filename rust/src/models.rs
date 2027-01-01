@@ -241,16 +241,30 @@ pub fn find<'a>(all: &'a [Model], want: &str) -> Option<&'a Model> {
         .or_else(|| by(&|m| m.name.to_lowercase().contains(&q)))
 }
 
+/// Every part of a split model, from its first; any other file alone.
+fn shards(file: &Path) -> Vec<PathBuf> {
+    match shard(&name_of(file)) {
+        Some((base, 1, total)) => (1..=total.parse().unwrap_or(0)).map(|i: u32| file.with_file_name(format!("{base}-{i:05}-of-{total}.gguf"))).collect(),
+        _ => vec![file.to_path_buf()],
+    }
+}
+
 /// Reading a header can mean megabytes, so what it says is kept in metadata.json, which the Node version shares.
 fn load_meta(models: &mut [Model]) {
     let cache_file = home().join("metadata.json");
     let mut cache = match read_json(&cache_file) { Value::Object(m) => m, _ => Map::new() };
     let mut dirty = false;
     for m in models {
-        let key = format!("{}:{}:{}", m.file.display(), ui::round(m.mtime), m.size);
+        // ":2" as in lib/models.js: entries from before cpuTableBytes are read again.
+        let key = format!("{}:{}:{}:2", m.file.display(), ui::round(m.mtime), m.size);
         m.meta = cache.get(&key).cloned().unwrap_or(Value::Null);
         if m.meta.is_null() {
             m.meta = gguf::summary(&m.file);
+            if !m.meta.is_null() {
+                // A split model can have the table in any part.
+                let table: u64 = shards(&m.file).iter().map(|p| gguf::table_bytes(p)).sum();
+                if table > 0 { m.meta["cpuTableBytes"] = table.into(); }
+            }
             if !m.meta.is_null() { cache.insert(key, m.meta.clone()); dirty = true; }
         }
     }

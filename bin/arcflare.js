@@ -628,7 +628,8 @@ async function interactive(argv) {
   const budget = await planningBudget(cfg);
   const { items: cItems, best } = contextChoices(model, budget);
   const ctxPick = await ui.select("Context size", cItems, {
-    subtitle: `${ui.fmtBytes(budget)} free on device · ${ui.fmtBytes(model.size)} of weights`,
+    subtitle: `${ui.fmtBytes(budget)} free on device · ` + (serve.gpuBytes(model) === model.size ? `${ui.fmtBytes(model.size)} of weights`
+      : `${ui.fmtBytes(serve.gpuBytes(model))} of weights on the card, ${ui.fmtBytes(model.meta.cpuTableBytes)} table in system memory`),
   });
   if (!ctxPick) return;
 

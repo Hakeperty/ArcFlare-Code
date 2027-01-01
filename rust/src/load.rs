@@ -24,15 +24,24 @@ fn cache_bytes_per_token(meta: &Value, bits: f64) -> Option<f64> {
         else { real };
     if layers == 0.0 { return None; }
     let bytes = bits / 8.0;
-    if let Some(rank) = num("kvLoraRank") { return Some(ui::round(layers * (rank + num("qkRopeHeadDim").unwrap_or(0.0)) * bytes)); }
+    let index = layers * 2.0 * num("indexerDim").unwrap_or(0.0) * bytes;
+    if let Some(rank) = num("kvLoraRank") { return Some(ui::round(layers * (rank + num("qkRopeHeadDim").unwrap_or(0.0)) * bytes + index)); }
     let (dim, heads) = (num("headDimK")? + num("headDimV").unwrap_or(0.0), num("kvHeads")?);
-    Some(ui::round(if per_layer.is_empty() { layers * heads * dim * bytes } else { per_layer.iter().sum::<f64>() * dim * bytes }))
+    Some(ui::round(index + if per_layer.is_empty() { layers * heads * dim * bytes } else { per_layer.iter().sum::<f64>() * dim * bytes }))
+}
+
+/// What of a model has to fit in the memory that is planned against: gpuBytes in lib/serve.js.
+fn gpu_bytes(cfg: &Value, m: &Model) -> f64 {
+    let table = m.meta["cpuTableBytes"].as_f64().unwrap_or(0.0);
+    if table == 0.0 || !backend::own_memory(cfg) { return m.size as f64; }
+    let extra: u64 = [&m.mmproj, &m.mtp].into_iter().flatten().filter_map(|f| fs::metadata(f).ok()).map(|s| s.len()).sum();
+    (m.size + extra) as f64 - table
 }
 
 /// The most context that fits next to the weights, and how its cache is stored.
-fn best_context(m: &Model, budget: f64) -> (u64, &'static str) {
+fn best_context(m: &Model, size: f64, budget: f64) -> (u64, &'static str) {
     let trained = m.meta["trainCtx"].as_f64().filter(|&n| n > 0.0).unwrap_or(32768.0);
-    let spare = (budget - m.size as f64 - 1.5e9).max(0.0);
+    let spare = (budget - size - 1.5e9).max(0.0);
     let fits = |ctx: f64, bits| cache_bytes_per_token(&m.meta, bits).filter(|&b| b != 0.0).is_none_or(|b| b * ctx <= spare);
     // The full size with the faster cache, then with the smaller cache, then less.
     if fits(trained, 16.0) { return (trained as u64, "f16"); }
@@ -84,7 +93,7 @@ pub fn load(cfg: &Value, exe: &Path, m: &Model, on: &mut dyn FnMut(Step)) -> Res
     let port = engine::port(cfg);
     // What ArcFlare's own server holds is about to be free.
     if engine::healthy(port) { engine::stop_and_wait(); std::thread::sleep(Duration::from_millis(1200)); }
-    let (mut ctx, cache) = best_context(m, backend::free_bytes(cfg));
+    let (mut ctx, cache) = best_context(m, gpu_bytes(cfg, m), backend::free_bytes(cfg));
     let ubatch = cfg["ubatch"].as_f64().or_else(|| cfg["ubatch"].as_str()?.trim().parse().ok());
     let mut batch = ubatch.filter(|n| n.is_finite() && *n >= 64.0).map_or(2048, |n| n as u64);
     let mut gpu_layers = "99";

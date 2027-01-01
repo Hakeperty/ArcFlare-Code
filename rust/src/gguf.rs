@@ -1,4 +1,4 @@
-//! The key/value header of a GGUF file, as in lib/gguf.js. Tensor data is never read.
+//! The header of a GGUF file (key/value block and tensor list), as in lib/gguf.js. Tensor data is never read.
 
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -86,22 +86,52 @@ fn keeps_array(key: &str) -> bool {
     ["head_count", "block_count", "n_head_kv", "layer_types", "recurrent_layer"].iter().any(|k| key.contains(k))
 }
 
+/// Bytes of the per-layer embedding table, which llama.cpp keeps in CPU memory: see tableBytes in lib/gguf.js.
+fn table_in(r: &mut Reader, count: u64, align: u64) -> Option<u64> {
+    if count > 1_000_000 { return None; }
+    let (mut table, mut offsets) = (None, Vec::new());
+    for _ in 0..count {
+        let name = r.string()?;
+        let dims = u32::from_le_bytes(r.take()?);
+        if dims > 4 { return None; }
+        let mut elements = 1u64;
+        for _ in 0..dims { elements = elements.checked_mul(r.u64()?)?; }
+        r.u32()?; // type
+        let offset = r.u64()?;
+        offsets.push(offset);
+        if name == "per_layer_token_embd.weight" { table = Some((offset, elements)); }
+    }
+    let (offset, elements) = table?;
+    let data = r.pos.checked_next_multiple_of(align)?;
+    let end = offsets.into_iter().filter(|&o| o > offset).min().or_else(|| r.size.checked_sub(data))?;
+    let bytes = end.checked_sub(offset)?;
+    (bytes <= elements.saturating_mul(4) && data.checked_add(end)? <= r.size).then_some(bytes)
+}
+
+/// The table's size in one file, 0 without one.
+pub fn table_bytes(path: &Path) -> u64 {
+    read(path).and_then(|m| m.get("__cpu_table_bytes").and_then(Value::as_u64)).unwrap_or(0)
+}
+
 fn read(path: &Path) -> Option<HashMap<String, Value>> {
     let mut f = File::open(path).ok()?;
     let size = f.seek(SeekFrom::End(0)).ok()?;
     f.rewind().ok()?;
     let mut r = Reader { file: BufReader::with_capacity(1 << 20, f), pos: 0, size };
     if &r.take::<4>()? != b"GGUF" || !(2..=4).contains(&r.u32()?) { return None; }
-    let (_tensors, count) = (r.u64()?, r.u64()?);
+    let (tensors, count) = (r.u64()?, r.u64()?);
     if count > 100_000 { return None; }
     let mut meta = HashMap::new();
+    let mut whole = true;
     for _ in 0..count {
         let key = r.string()?;
         let kind = r.u32()?;
         // Something exotic: keep what was read before it.
-        let Some(v) = value(&mut r, kind, keeps_array(&key)) else { break };
+        let Some(v) = value(&mut r, kind, keeps_array(&key)) else { whole = false; break };
         meta.insert(key, v);
     }
+    let align = meta.get("general.alignment").and_then(Value::as_u64).filter(|&a| a > 0).unwrap_or(32);
+    if let Some(n) = table_in(&mut r, tensors, align).filter(|_| whole) { meta.insert("__cpu_table_bytes".into(), json!(n)); }
     Some(meta)
 }
 
@@ -146,7 +176,7 @@ pub fn summary(path: &Path) -> Value {
             sampling.insert(name.into(), number(v));
         }
     }
-    json!({
+    let mut out = json!({
         "arch": arch,
         "name": text("general.name"),
         "sizeLabel": text("general.size_label"),
@@ -168,5 +198,7 @@ pub fn summary(path: &Path) -> Value {
         "splitCount": meta.get("split.count").and_then(Value::as_f64).filter(|&n| n != 0.0).map(number),
         "hasVision": meta.get("clip.has_vision_encoder").is_some_and(|v| v != false && v != 0 && v != ""),
         "sampling": if sampling.is_empty() { Value::Null } else { Value::Object(sampling) },
-    })
+    });
+    if let Some(n) = some("attention.indexer.key_length") { out["indexerDim"] = number(n); }
+    out
 }

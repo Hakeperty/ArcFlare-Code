@@ -45,9 +45,17 @@ const f32 = (n) => { const b = Buffer.alloc(4); b.writeFloatLE(n); return b; };
 const str = (s) => Buffer.concat([u64(Buffer.byteLength(s)), Buffer.from(s)]);
 const S = (v) => [8, str(v)], N = (v) => [4, u32(v)], F = (v) => [6, f32(v)];
 const A = (type, items) => [9, Buffer.concat([u32(type), u64(items.length), ...items])];
-function gguf(kv, size = 0) {
+function gguf(kv, size = 0, tensors = []) {
   const parts = Object.entries(kv).map(([k, [type, data]]) => Buffer.concat([str(k), u32(type), data]));
-  const b = Buffer.concat([Buffer.from("GGUF"), u32(3), u64(0), u64(parts.length), ...parts]);
+  // `tensors`: [name, bytes]; their data is left as the zeros after the list.
+  let offset = 0;
+  const infos = tensors.map(([name, bytes]) => {
+    const info = Buffer.concat([str(name), u32(1), u64(bytes), u32(24), u64(offset)]);
+    offset += Math.ceil(bytes / 32) * 32;
+    return info;
+  });
+  const b = Buffer.concat([Buffer.from("GGUF"), u32(3), u64(tensors.length), u64(parts.length), ...parts, ...infos]);
+  if (tensors.length) size = Math.ceil(b.length / 32) * 32 + offset;
   return Buffer.concat([b, Buffer.alloc(Math.max(0, size - b.length))]);
 }
 function put(file, data) {
@@ -636,9 +644,9 @@ test("run loads a model with the same settings, and gives up the same things unt
   const port = await freePort();
   const PRESET = path.join(af, "models.ini"), BUILDS = path.join(af, "backends.json");
 
-  async function both({ model = "fit-9b", free = 90 * GB, limit, cfg }) {
+  async function both({ model = "fit-9b", free = 90 * GB, device = "A card (RADV)", limit, cfg }) {
     put(".arcflare/config.json", JSON.stringify({ port, backend: null, ...cfg }));
-    put(".arcflare/devices", `Available devices:\n  Vulkan0: A card (RADV) (${free + 1000} MiB, ${free} MiB free)\n`);
+    put(".arcflare/devices", `Available devices:\n  Vulkan0: ${device} (${free + 1000} MiB, ${free} MiB free)\n`);
     fs.rmSync(path.join(af, "limit"), { force: true });
     if (limit) put(".arcflare/limit", limit);
     const seen = [];
@@ -683,6 +691,20 @@ test("run loads a model with the same settings, and gives up the same things unt
   await run(process.execPath, [JS, "stop"]);
   const cpu = await both({ free: 500, limit: "1 1" });
   assert.strictEqual(cpu.asked.out, "c=8192 ub=512 gpu=auto\n");
+
+  // A table that llama.cpp keeps in CPU memory, in the second part: it costs context where the GPU shares memory.
+  const ple = { "general.architecture": S("q"), "q.context_length": N(262144), "q.block_count": N(48), "q.embedding_length": N(2048),
+    "q.attention.head_count": N(32), "q.attention.head_count_kv": N(8), "q.attention.key_length": N(128), "q.attention.indexer.key_length": N(1) };
+  put(".arcflare/models/ple/Ple-9B-Q4_K_M-00001-of-00002.gguf", gguf(ple, 0, [["token_embd.weight", 64]]));
+  put(".arcflare/models/ple/Ple-9B-Q4_K_M-00002-of-00002.gguf", gguf({}, 0, [["per_layer_token_embd.weight", 200e6]]));
+  let cached;
+  const CACHE = path.join(af, "metadata.json");
+  forget();
+  await same(["ls"], { reset: () => { cached = fs.readFileSync(CACHE, "utf8"); forget(); } });
+  assert.strictEqual(fs.readFileSync(CACHE, "utf8"), cached);
+  assert.match(cached, /"cpuTableBytes":200000000/);
+  assert.match((await both({ model: "ple-9b", free: 13820, device: "NVIDIA GeForce RTX 4090" })).preset, /c = 65536\n/);
+  assert.match((await both({ model: "ple-9b", free: 13820, device: "AMD Radeon 890M (RADV)" })).preset, /c = 32768\n/);
 
   put(".arcflare/models/Other-9B.basalt", "x"); // another engine's file is not given to llama-server
   assert.match((await same(["run", "other-9b", "q"])).err, /needs another engine: arcflare engine basalt/);

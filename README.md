@@ -293,6 +293,12 @@ ArcFlare reads each model's GGUF header and works out what a given context
 actually costs, then offers the largest size that fits your free VRAM — with
 the model's trained maximum first in the list.
 
+Gemma 3n/4 and Qwen4 carry a per-layer embedding table (11.5 GB of Qwen4 35B-A3B)
+that llama.cpp keeps in system memory. On a graphics card with its own memory
+ArcFlare leaves it out of what has to fit on the card; where the GPU shares the
+computer's memory (a Mac, a GPU inside the processor), and on a device it does not
+recognise, it still counts.
+
 It accounts for **hybrid attention**. On Qwen3.5/3.6/3.8-class models only every
 Nth layer keeps a growing KV cache; the rest are linear-attention layers with
 fixed-size state. Assuming every layer attends overestimates the cache by 4× and
