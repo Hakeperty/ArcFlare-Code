@@ -6,6 +6,8 @@ const ME = { id: 1, login: "owner" };
 const T = "2027-01-01T10:00:00Z";
 const comment = (id, body, more = {}) => ({ id, body, user: ME, created_at: T, updated_at: T, issue_url: "https://api.github.com/repos/o/r/issues/7", ...more });
 
+const BOT = { id: 9, login: "bot" };
+
 /** A GitHub with one pull request, #7, in conflict with main. Posted comments go into `posted` and into the list, as on the real one. */
 function fakeGitHub(comments, pr = {}) {
   const posted = [];
@@ -28,7 +30,7 @@ function fakeGitHub(comments, pr = {}) {
   return { api, posted, calls };
 }
 
-const setup = (hub, ask) => ({ api: hub.api, me: ME, repos: ["o/r"], since: { "o/r": { at: T, start: T } }, seen: new Set(), model: "tiny", ask });
+const setup = (hub, ask) => ({ api: hub.api, me: ME, repos: ["o/r"], since: { "o/r": { at: T, start: T } }, seen: new Set(), model: "tiny", log() {}, ask });
 
 test("github: only the owner's own new /arc comments are answered, once each", async () => {
   const hub = fakeGitHub([
@@ -93,4 +95,44 @@ test("github: the start time is GitHub's, and public repositories are pointed ou
   assert.deepEqual(c.since["o/r"], { at: T, start: T });
   assert.deepEqual(c.open, ["o/r"]);
   assert.equal(sent[0], "Bearer t0ken");
+});
+
+test("github: /arc review on a pull request posts a review that only comments, and on an issue a comment", async () => {
+  const hub = fakeGitHub([]);
+  const sent = [];
+  const api = async (path, body) => (body ? (sent.push([path, body]), { data: {} })
+    : path.includes("/issues/comments") ? { data: [
+      comment(1, "/arc review", { html_url: "https://github.com/o/r/pull/7#issuecomment-1" }),
+      comment(2, "/arc", { html_url: "https://github.com/o/r/pull/7#issuecomment-2" }),
+      comment(3, "/arc why?", { html_url: "https://github.com/o/r/pull/7#issuecomment-3" }),
+      comment(4, "/arc review", { html_url: "https://github.com/o/r/issues/7#issuecomment-4" })] } : hub.api(path));
+  await github.round(setup({ api }, async () => "APPROVE"));
+  assert.deepEqual(sent.map(([p]) => p.split("/").slice(-2).join("/")), ["7/reviews", "7/reviews", "7/comments", "7/comments"]);
+  assert.equal(sent[0][1].event, "COMMENT");
+});
+
+test("github: a review request to the second account is answered by it, once, and only when the owner made it", async () => {
+  const hub = fakeGitHub([]);
+  const pr = { id: 70, number: 7, updated_at: "a", requested_reviewers: [BOT] };
+  let events = [{ id: 1, event: "review_requested", requested_reviewer: BOT, review_requester: { id: 5 } }];
+  const api = async (path, body) => {
+    assert.ok(!body, "the owner's account posts nothing");
+    if (path.includes("/pulls?")) return { data: [pr] };
+    if (path.includes("/events?")) return { data: events };
+    return hub.api(path);
+  };
+  const sent = [];
+  const opts = { ...setup({ api }, async () => "Looks odd."), reviewer: { me: BOT, api: async (path, body) => { sent.push([path, body.event]); return { data: {} }; } } };
+  await github.round(opts);
+  assert.equal(sent.length, 0, "a stranger asked");
+  events = [...events, { id: 2, event: "review_requested", requested_reviewer: { id: 6 }, review_requester: ME }];
+  pr.updated_at = "b";
+  await github.round(opts);
+  assert.equal(sent.length, 0, "the owner asked somebody else");
+  events = [...events, { id: 3, event: "review_requested", requested_reviewer: BOT, review_requester: ME }];
+  pr.updated_at = "c";
+  await github.round(opts);
+  pr.updated_at = "d";
+  await github.round(opts);
+  assert.deepEqual(sent, [["/repos/o/r/pulls/7/reviews", "COMMENT"]]);
 });
