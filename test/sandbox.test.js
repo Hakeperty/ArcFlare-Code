@@ -220,6 +220,20 @@ test("without Docker: no network, no rights, nothing of the computer but its pro
   assert.ok(!shown.includes("/etc"));
 });
 
+test("without Docker: a browser's own folder is shown, one that holds the home folder is not", { skip: process.platform !== "linux" }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "arc-chrome-"));
+  const home = process.env.HOME;
+  t.after(() => { process.env.HOME = home; fs.rmSync(dir, { recursive: true, force: true }); });
+  fs.mkdirSync(path.join(dir, "me"));
+  for (const f of ["chrome", "resources.pak"]) fs.writeFileSync(path.join(dir, f), "");
+  const bin = path.join(dir, "chrome");
+  assert.equal(bubble.browserElsewhere(bin).name, "chrome");
+  for (const h of [dir, path.join(dir, "me")]) { process.env.HOME = h; assert.equal(bubble.browserElsewhere(bin), null); }
+  process.env.HOME = home;
+  fs.rmSync(path.join(dir, "resources.pak"));
+  assert.equal(bubble.browserElsewhere(bin), null);
+});
+
 test("without Docker, for real: tools run, the home folder is not there, and nothing is left running", { skip: process.platform !== "linux" || bubble.problem() || false }, async (t) => {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "arc-bubble-"));
   const ready = { bubble, work, policy: new Policy({ allow: [] }) };
