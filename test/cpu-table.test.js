@@ -18,6 +18,15 @@ const serve = require("../lib/serve");
 const fit = require("../lib/fit");
 const team = require("../lib/agent/team");
 
+// The files here hold their headers alone: a whole one is 32 GB, which NTFS would allocate. Their sizes are claimed
+// instead, and the code under test learns a size only from stat and fstat.
+const sizes = new Map(), opened = new Map();
+const { statSync, fstatSync, openSync } = fs;
+const claim = (st, file) => { if (st && sizes.has(file)) st.size = sizes.get(file); return st; };
+fs.statSync = (file, ...rest) => claim(statSync(file, ...rest), file);
+fs.openSync = (file, ...rest) => { const fd = openSync(file, ...rest); opened.set(fd, file); return fd; };
+fs.fstatSync = (fd, ...rest) => claim(fstatSync(fd, ...rest), opened.get(fd));
+
 const GB = 1e9;
 let device = "NVIDIA GeForce RTX 4090";
 backend.survey = () => [{ id: "vulkan:x", kind: "vulkan", ok: true, devices: device ? [{ name: device }] : [] }];
@@ -27,7 +36,7 @@ const u64 = (n) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(n)); r
 const str = (s) => Buffer.concat([u64(Buffer.byteLength(s)), Buffer.from(s)]);
 const TABLE = "per_layer_token_embd.weight";
 
-/** A GGUF with a real header and tensor list, and a hole where the weights are. `tensors`: [name, bytes]. */
+/** A GGUF with a real header and tensor list, and the size its weights would give it. `tensors`: [name, bytes]. */
 function write(name, tensors, { kv = {}, cut = 0 } = {}) {
   const pairs = Object.entries(kv).map(([k, v]) => Buffer.concat([str(k), ...(typeof v === "string" ? [u32(8), str(v)] : [u32(4), u32(v)])]));
   let offset = 0;
@@ -40,7 +49,7 @@ function write(name, tensors, { kv = {}, cut = 0 } = {}) {
   const file = path.join(dir, name);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, head);
-  fs.truncateSync(file, Math.ceil(head.length / 32) * 32 + offset - cut);
+  sizes.set(file, Math.ceil(head.length / 32) * 32 + offset - cut);
   return file;
 }
 
@@ -52,7 +61,7 @@ const TABLE_BYTES = 11520258048, REST = 20505275904, PROJECTOR = 899283200;
 write("m/q/Q-35B-IQ4_XS-00001-of-00002.gguf", [["token_embd.weight", 4e8], ["blk.0.weight", REST - 4e8]], { kv: KV });
 write("m/q/Q-35B-IQ4_XS-00002-of-00002.gguf", [[TABLE, TABLE_BYTES]]);
 fs.writeFileSync(path.join(dir, "m/q/mmproj-F16.gguf"), "");
-fs.truncateSync(path.join(dir, "m/q/mmproj-F16.gguf"), PROJECTOR);
+sizes.set(path.join(dir, "m/q/mmproj-F16.gguf"), PROJECTOR);
 
 const find = () => models.discover({ roots: [path.join(dir, "m")], ollama: false, meta: true }).find((m) => m.id === "q-35b:iq4_xs");
 
@@ -80,6 +89,7 @@ test("one file, the table between other tensors, small tables and no table", () 
 test("a header that cannot be read leaves the whole size", () => {
   const file = write("cut.gguf", [[TABLE, 1000]]);
   fs.truncateSync(file, 40); // inside the tensor list
+  sizes.delete(file);
   assert.strictEqual(gguf.readMeta(file).__cpu_table_bytes, undefined);
   assert.strictEqual(serve.gpuBytes({ size: 40, meta: null }, {}), 40);
 });

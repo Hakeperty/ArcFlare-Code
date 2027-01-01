@@ -693,18 +693,19 @@ test("run loads a model with the same settings, and gives up the same things unt
   assert.strictEqual(cpu.asked.out, "c=8192 ub=512 gpu=auto\n");
 
   // A table that llama.cpp keeps in CPU memory, in the second part: it costs context where the GPU shares memory.
+  // 13737 MiB holds 64K of cache only without the table's 4 MB, so the files can stay small.
   const ple = { "general.architecture": S("q"), "q.context_length": N(262144), "q.block_count": N(48), "q.embedding_length": N(2048),
     "q.attention.head_count": N(32), "q.attention.head_count_kv": N(8), "q.attention.key_length": N(128), "q.attention.indexer.key_length": N(1) };
   put(".arcflare/models/ple/Ple-9B-Q4_K_M-00001-of-00002.gguf", gguf(ple, 0, [["token_embd.weight", 64]]));
-  put(".arcflare/models/ple/Ple-9B-Q4_K_M-00002-of-00002.gguf", gguf({}, 0, [["per_layer_token_embd.weight", 200e6]]));
+  put(".arcflare/models/ple/Ple-9B-Q4_K_M-00002-of-00002.gguf", gguf({}, 0, [["per_layer_token_embd.weight", 4e6]]));
   let cached;
   const CACHE = path.join(af, "metadata.json");
   forget();
   await same(["ls"], { reset: () => { cached = fs.readFileSync(CACHE, "utf8"); forget(); } });
   assert.strictEqual(fs.readFileSync(CACHE, "utf8"), cached);
-  assert.match(cached, /"cpuTableBytes":200000000/);
-  assert.match((await both({ model: "ple-9b", free: 13820, device: "NVIDIA GeForce RTX 4090" })).preset, /c = 65536\n/);
-  assert.match((await both({ model: "ple-9b", free: 13820, device: "AMD Radeon 890M (RADV)" })).preset, /c = 32768\n/);
+  assert.match(cached, /"cpuTableBytes":4000000/);
+  assert.match((await both({ model: "ple-9b", free: 13737, device: "NVIDIA GeForce RTX 4090" })).preset, /c = 65536\n/);
+  assert.match((await both({ model: "ple-9b", free: 13737, device: "AMD Radeon 890M (RADV)" })).preset, /c = 32768\n/);
 
   put(".arcflare/models/Other-9B.basalt", "x"); // another engine's file is not given to llama-server
   assert.match((await same(["run", "other-9b", "q"])).err, /needs another engine: arcflare engine basalt/);
