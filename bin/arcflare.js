@@ -846,28 +846,81 @@ const HELP_GROUPS = [
     ["arcflare report", "", "send a bug, complaint or idea"],
     ["arcflare uninstall", "", "wipe ArcFlare (--dry-run to look, --models too)"],
     ["arcflare path", "", "print the ArcFlare home directory"],
-    ["arcflare version", "", ""],
+    ["arcflare version", "", "print the version"],
   ]],
 ];
 
-function helpText() {
-  const rows = HELP_GROUPS.flatMap(([, r]) => r);
-  const cmdW = Math.max(...rows.map(([cmd, args]) => (cmd + (args ? " " + args : "")).length)) + 2;
+// What `arcflare <command> --help` adds to the command's rows above: [option, what it does].
+const HELP_OPTIONS = {
+  store: [["skills add|show|rm <name>", "add (or: add all), read or remove a skill"], ["mcp add <name> [arguments]", "add an MCP server (rm <name>: remove it)"],
+    ["--yes", "add an MCP server without the question"], ["--refresh", "fetch the catalogue again"]],
+  shop: [["show <model>", "one model in full"], ["--fits", "only what fits the free GPU memory"], ["--cat <category>", "chat, code, reasoning, vision, audio, image, video, 3d or embedding"],
+    ["--json", "the list as JSON"], ["--refresh", "fetch the catalogue again"], ["hub [url]", "show or change where the catalogue comes from"]],
+  pull: [["--accept-uncensored", "confirm the notice about an uncensored model without the question"]],
+  run: [["--arc <name>", "use an Arc's instructions on this model"], ["--no-arc", "without the Arc that `arcflare arcs use` set"], ["--rc", "connect the chat to your phone"]],
+  fit: [["--run", "load each model and time it (minutes)"], ["--quick", "with --run: shorter measurements"], ["--no-probes", "with --run: only speed, no test questions"],
+    ["--json", "the result as JSON"], ["--clear", "forget every measurement"]],
+  arcs: [["--json", "the Arcs as JSON"], ["sync", "fetch the Arcs again"], ["rm <name>", "delete one of yours"]],
+  abliterate: [["--quant <type>", "the size of the copy, such as Q4_K_M"], ["--accept-uncensored", "confirm the notice without the question"]],
+  agent: [["-p <task>", "do one task and exit; everything after -p is the task"], ["--yolo", "run tools without asking"], ["--ask", "ask before tools, also when auto mode is on"],
+    ["--arc <name>", "work as this Arc (--no-arc: without one)"], ["--machine, --desktop, --web", "give it these tools for this run (--no-machine, ...: take them away)"], ["--rc", "connect the session to your phone"]],
+  sandbox: [["-p <task>", "what to do; everything after -p is the task"], ["--folder <folder>", "copy this folder in"], ["--allow <site,site>", "the only sites it can open"],
+    ["--rebuild", "build the container again"]],
+  use: [["--no-launch", "configure it and stop there"], ["--yolo", "launch with approvals off"], ["--ask", "launch with approvals on"], ["anything else", "goes to the harness, such as: arcflare use codex --help"]],
+  harness: [["--dry-run", "show the commands without running them"]],
+  mcp: [["--install", "register it in ~/.arcflare/mcp.json (--project: in this folder; --yes or --no: no question)"]],
+  gen: [["-m <model>", "which model"], ["-o <file>", "where to save it"], ["--seed <n>, --steps <n>", "the seed, and how many steps"], ["--device <name>", "where to run it, such as cuda or cpu"],
+    ["--size <WxH>", "image, video: the size"], ["--frames <n>, --fps <n>, --guidance <n>", "video"], ["--image <file>", "video: the picture to animate"],
+    ["--texture, --keep-background, --octree <n>, --faces <n>", "3d"], ["--torch <build>, --torch-from <python>", "setup: which PyTorch"],
+    ["--no-install", "fail when the model is not set up, instead of setting it up"], ["check|default <model>", "test a model's setup, or make it the default"]],
+  say: [["--like <clip.wav>", "copy this voice (--ref-text: what the clip says)"], ["--describe <words>", "make a voice from words"], ["--as <name>", "a saved voice"],
+    ["--voice <name>, --lang <code>, --speed <n>", "one of the model's own voices, the language and the speed"], ["--file <file>", "read the text from a file"],
+    ["--play", "play it when it is ready"], ["-m <model>, -o <file>", "which model, and where to save it"]],
+  voice: [["--like <clip.wav>", "save: copy this voice (--ref-text: what the clip says)"], ["--describe <words>", "save: make a voice from words"], ["--force", "save: replace one of the same name"]],
+  rc: [["--no-qr", "without the QR code"], ["rotate", "a new key; every paired device is cut off"]],
+  phone: [["--no-qr", "without the QR code"], ["--host <address>, --local", "the address to listen on (--local: only this computer)"]],
+  serve: [["--restart", "stop the running server first"]],
+  backend: [["--probe", "ask each llama.cpp build again what it sees"]],
+  engine: [["install --vulkan|--cuda|--cpu|--rocm", "choose the build"], ["install --if-missing", "do nothing when there is an engine already"],
+    ["lmstudio --lms <path> --port <n>", "where LM Studio's lms is, and its port"], ["lmruntime", "LM Studio's llama.cpp build under ArcFlare's own server"],
+    ["strata|basalt --path <path>", "where it is"], ["llamacpp", "back to llama.cpp"]],
+  update: [["--check", "only look"], ["--yes", "without the question"], ["--from <file or folder>", "update from a copy, offline"], ["--pack [folder]", "make that copy"], ["--on, --off", "look for updates in the background, or not"]],
+  report: [["--title <text> --body <text>", "send it without questions"], ["--kind <kind>, --where <part>", "what it is, and about which part"], ["--contact <text>", "how to reach you"]],
+  uninstall: [["--dry-run", "only list what would go"], ["--models", "also ~/.arcflare/models"], ["--keep-cli", "keep the arcflare command"], ["--yes", "without the question"]],
+};
+const COMMAND_ALIASES = { list: "ls", models: "ls", status: "ps", backends: "backend", bench: "fit", generate: "gen", voices: "voice", upgrade: "update", arc: "arcs",
+  hub: "shop", delete: "uninstall", remove: "uninstall", remote: "rc", bug: "report", harnesses: "harness" };
+
+/** Help rows, [command, arguments, what it does], as printed lines; `cmdW` is the width of the first column. */
+function helpRows(list, cmdW) {
   const narrow = ui.cols() - 4 < cmdW + 30;
+  return list.flatMap(([cmd, args, what]) => {
+    const left = `${c.accent(cmd)}${args ? " " + c.grey(args) : ""}`;
+    return narrow ? [`  ${left}`, ...(what ? [`      ${c.dim(what)}`] : [])] : [`  ${ui.pad(left, cmdW)}${what}`];
+  });
+}
+const helpWidth = (rows) => Math.max(...rows.map(([cmd, args]) => (cmd + (args ? " " + args : "")).length)) + 2;
+
+/** The help for one command when the line asks for it, else null. --help after a prompt, or after a harness's name, is not for ArcFlare. */
+function commandHelp(argv) {
+  const at = argv.findIndex((a, i) => i > 0 && (a === "--help" || a === "-h"));
+  const name = COMMAND_ALIASES[argv[0]] || argv[0];
+  const before = argv.slice(1, Math.max(at, 1));
+  if (at < 0 || (name === "use" && before.length) || (name === "run" && before.filter((a) => !a.startsWith("-")).length > 1) ||
+    ((name === "agent" || name === "sandbox") && before.includes("-p"))) return null;
+  const rows = HELP_GROUPS.flatMap(([, r]) => r).filter(([cmd]) => cmd.split(" ")[1] === name);
+  if (!rows.length) return null;
+  const options = (HELP_OPTIONS[name] || []).map(([option, what]) => [option, "", what]);
+  const w = helpWidth([...rows, ...options]);
+  return ["", ...helpRows(rows, w), "", ...(options.length ? [ui.section("options"), ...helpRows(options, w), ""] : [])].join("\n") +
+    (name === "mcp" ? `\n${require("./arcflare-mcp.js").HELP}` : "");
+}
+
+function helpText() {
+  const cmdW = helpWidth(HELP_GROUPS.flatMap(([, r]) => r));
   const out = [ui.banner()];
-  for (const [title, list] of HELP_GROUPS) {
-    out.push(ui.section(title));
-    for (const [cmd, args, what] of list) {
-      const left = `${c.accent(cmd)}${args ? " " + c.grey(args) : ""}`;
-      if (narrow) {
-        out.push(`  ${left}`);
-        if (what) out.push(`      ${c.dim(what)}`);
-      } else {
-        out.push(`  ${ui.pad(left, cmdW)}${what}`);
-      }
-    }
-    out.push("");
-  }
+  for (const [title, list] of HELP_GROUPS) out.push(ui.section(title), ...helpRows(list, cmdW), "");
+  out.push(`  ${c.dim("arcflare <command> --help: the options of one command.")}`);
   out.push(`  ${c.dim("Models are found in $ARCFLARE_MODELS, $LLAMA_CACHE, ~/.arcflare/models")}`);
   out.push(`  ${c.dim("and ~/llamacpp/models. The server speaks the OpenAI API on :11434.")}`);
   out.push("");
@@ -2355,6 +2408,8 @@ function rcCommand(cfg, argv) {
 async function main() {
   const argv = process.argv.slice(2);
   const cmd = argv[0];
+  const help = commandHelp(argv);
+  if (help) { console.log(help); return; }
   const cfg = loadConfig();
 
   // Look for an update in the background — never for the MCP server, whose

@@ -149,7 +149,7 @@ arcflare doctor
 | `arcflare engine lmstudio` | Run models in LM Studio instead (`--lms <path>`, `--port N`); `arcflare engine llamacpp` switches back |
 | `arcflare engine runtime` | Pick LM Studio's runtime (Vulkan, ROCm, CUDA, CPU) |
 
-`arcflare <model>` is shorthand for `arcflare run <model>`.
+`arcflare <model>` is shorthand for `arcflare run <model>`. `arcflare <command> --help` lists the options of one command, and runs nothing.
 
 ## Models
 

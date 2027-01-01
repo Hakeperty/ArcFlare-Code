@@ -76,3 +76,27 @@ test("engine install --if-missing leaves an engine that is there alone, and inst
   assert.doesNotMatch(kept.stdout, /INSTALLED/);
   assert.match(install(null).stdout, /INSTALLED/);
 });
+
+test("--help on any command prints its help and runs nothing", async (t) => {
+  const src = fs.readFileSync(BIN, "utf8");
+  const commands = [...src.slice(src.indexOf("  switch (cmd) {")).matchAll(/^    case "([a-z][\w-]*)":/gm)].map((m) => m[1]).filter((n) => n !== "help");
+  assert.ok(commands.length > 50, "the commands were found in the source");
+  // Anything a command would need to do its work ends the program with another code.
+  const guard = `lib("serve").loadConfig = () => process.exit(9); lib("update").refreshInBackground = () => process.exit(9);`;
+  for (const cmd of commands) for (const args of [[cmd, "--help"], [cmd, "-h"]]) {
+    const r = cli(args, guard);
+    assert.strictEqual(r.status, 0, `${args.join(" ")}: ${r.stderr}`);
+    assert.match(r.stdout, /^ {2}arcflare [a-z]/m, args.join(" "));
+  }
+  const engine = cli(["engine", "install", "--help"], guard);
+  assert.strictEqual(engine.status, 0);
+  assert.match(engine.stdout, /--vulkan/);
+  for (const args of [["run", "--arc", "code", "--help"], ["gen", "image", "-p", "a boat", "--help"]]) assert.strictEqual(cli(args, guard).status, 0, args.join(" "));
+});
+
+test("--help that belongs to a harness or to a prompt is left where it is", () => {
+  const ran = `lib("serve").loadConfig = () => process.exit(9);`;
+  for (const args of [["use", "codex", "--help"], ["run", "m", "what", "does", "-h", "do"], ["agent", "-p", "explain", "--help"], ["sandbox", "-p", "explain", "--help"]]) {
+    assert.strictEqual(cli(args, ran).status, 9, args.join(" "));
+  }
+});

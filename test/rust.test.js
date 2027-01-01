@@ -96,6 +96,10 @@ test("ls with no models says where it looked", { skip }, async () => {
   assert.match(out, /no GGUF models found/);
 });
 
+test("--help runs nothing", { skip }, async () => {
+  for (const args of [["ls", "--help"], ["stop", "-h"], ["pull", "a/b", "--help"]]) assert.match((await same(args)).out, /^ {2}arcflare /m);
+});
+
 test("ls lists the same models, and writes the same metadata.json", { skip }, async () => {
   fixtures();
   forget();
