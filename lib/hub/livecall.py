@@ -263,10 +263,12 @@ class Gate:
 
 
 class Call:
+    SURE, SUREST = 18, 54       # steps of 32 ms with speech before the voice stops: the first in a quiet place, the other in a loud one
+
     def __init__(self, wire, cfg):
         self.wire, self.cfg, self.talk = wire, cfg, []
         self.sp, self.pl = Speech(cfg["models"], cfg.get("threads") or 4), Player(wire)
-        self.gate = Gate()
+        self.gate, self.sure = Gate(), self.SURE
         self.seen, self.clips = [], True       # (when, JPEG) of the last seconds; clips: the model takes video too
         self.found = queue.Queue()
 
@@ -418,8 +420,10 @@ class Call:
         if not re.search(r"\w", text) or self.pl.nod(text):
             self.wire.send("l", "a noise or a short word, the voice goes on")
             self.pl.paused = False      # where it stopped
+            self.sure = min(self.SUREST, self.sure + 12)    # people talk around them: wait longer before stopping the next time
             return
         self.wire.send("l", "they said something and stopped 0.9 s ago")
+        self.sure = max(self.SURE, self.sure - 4)
         self.pl.pause()
         turn, said = self.pl.new_turn()
         for s in said:
@@ -457,8 +461,8 @@ class Call:
                 if self.sp.vad.is_speech_detected():
                     quiet, loud = time.monotonic(), loud + 1
                     self.gate.learn()
-                    if loud > 18:
-                        self.pl.pause()     # they speak: be quiet. Under 0.7 s it is decided in heard(), by the words
+                    if loud > self.sure:
+                        self.pl.pause()     # they speak: be quiet. What is shorter is decided in heard(), by the words
                 else:
                     loud = 0
                 while not self.sp.vad.empty():

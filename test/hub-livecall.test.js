@@ -170,7 +170,7 @@ test("what a call may know: the day, this version and the newest ones, also when
   const now = new Date("2027-01-01T20:00:00Z");
   const ok = await facts({ now, fetchImpl: async (u) => ({ ok: true, json: async () => ({ tag_name: u.includes("Code") ? "v9.9.9" : "v8.8.8", published_at: "2026-12-31T10:00:00Z", body: "## New\n- **Calls** [x](http://y)" }) }) });
   assert.match(ok, /1 January 2027[\s\S]*9\.9\.9[\s\S]*Calls x[\s\S]*This computer runs \d+\.\d+[\s\S]*8\.8\.8/);
-  assert.match(await facts({ now, fetchImpl: async () => { throw new Error("offline"); } }), /could not look up/);
+  assert.match(await facts({ now, zone: "Atlantic/Cape_Verde", fetchImpl: async () => { throw new Error("offline"); } }), /19:00 where they are[\s\S]*could not look up/);
 });
 
 test("the model asks for a web search in the middle of an answer and goes on with what was found", { skip: spawnSync("python3", ["-V"]).status !== 0 }, () => {
@@ -193,6 +193,30 @@ c.ask = lambda found=None: iter(["Hm. [search: weather Praia] x"])
 assert "".join(c.think()) == "Hm. \\nHm. \\nHm.  I could not find it."      # two searches at most, and no command read out loud
 c.ask = lambda found=None: iter(["[search: weather"])
 assert "".join(c.think()) == ""
+`, path.join(__dirname, "..", "lib", "hub")], { encoding: "utf8" });
+  assert.strictEqual(r.status, 0, r.stderr);
+});
+
+test("in a loud place, the voice waits longer before it stops, and less again when they speak", { skip: spawnSync("python3", ["-V"]).status !== 0 }, () => {
+  const r = spawnSync("python3", ["-B", "-c", `
+import sys, types
+sys.modules["numpy"] = types.ModuleType("numpy"); sys.path.insert(0, sys.argv[1])
+import livecall
+from types import SimpleNamespace as N
+c = livecall.Call.__new__(livecall.Call)
+c.sure, text = c.SURE, [""]
+c.wire, c.talk = N(send=lambda *a: None), []
+c.sp = N(hear=lambda samples: text[0])
+c.pl = N(nod=lambda t: False, pause=lambda: None, new_turn=lambda: (1, []), paused=True)
+c.speak = lambda *a: None
+c.ask = lambda **k: iter([])
+for _ in range(9): c.heard(None)
+assert c.sure == c.SUREST and c.pl.paused is False
+text[0] = "What time is it?"
+c.heard(None)
+assert c.sure == c.SUREST - 4
+for _ in range(20): c.heard(None)
+assert c.sure == c.SURE
 `, path.join(__dirname, "..", "lib", "hub")], { encoding: "utf8" });
   assert.strictEqual(r.status, 0, r.stderr);
 });

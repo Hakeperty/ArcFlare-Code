@@ -105,6 +105,17 @@ test("a phone chat under an Arc gets its instructions first, the chat's own afte
   assert.ok(chats._withSystem({ messages: [] }, [])[0].content.startsWith("You are Arc,"));
 });
 
+test("the hours go by the phone's clock when its time zone is known", () => {
+  const s = new HubSettings({ dir: tmp() }), late = new Date("2027-01-01T22:30:00Z");   // 21:30 in Cape Verde, 23:30 in Stockholm
+  s.setPhone({ zone: "Atlantic/Cape_Verde" });
+  assert.strictEqual(s.phoneAllows(late).ring, true);
+  s.setPhone({ from: "07:00", until: "23:00" });
+  assert.strictEqual(s.phone().zone, "Atlantic/Cape_Verde", "kept when the hours change");
+  s.setPhone({ zone: "Europe/Stockholm" });
+  assert.match(s.phoneAllows(late).why, /07:00 to 23:00, Europe\/Stockholm time/);
+  assert.throws(() => s.setPhone({ zone: "Mars/Base" }), /time zone/);
+});
+
 test("calls and sounds from agents: off by default only when muted, and only inside the user's hours", () => {
   const { inHours } = require("../lib/hub/settings");
   const at = (h, m = 0) => new Date(2026, 0, 1, h, m);
