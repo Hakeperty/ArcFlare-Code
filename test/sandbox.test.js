@@ -167,9 +167,21 @@ test("the container gets no network, no rights, and the user's folder only to re
   const a = runArgs({ tag: "t", name: "n", work: "/w", input: '/my, "files"', uid: "1:1" }).join(" ");
   for (const s of ["--network none", "--cap-drop ALL", "no-new-privileges", "--user 1:1", '"source=/w",target=/work ', '"source=/my, ""files""",target=/input,readonly']) assert.ok(a.includes(s), s);
   assert.equal((a.match(/--mount/g) || []).length, 2);
-  assert.throws(() => inputFolder(os.homedir()), /home folder/);
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "af-in-"));
-  assert.equal(inputFolder(d), fs.realpathSync(d));
+});
+
+test("a folder with keys or sign-ins is not shown to the model", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "af-home-"));
+  const mk = (...p) => { const d = path.join(home, ...p); fs.mkdirSync(d, { recursive: true }); return d; };
+  const o = { home, own: mk("arc") };
+  assert.throws(() => inputFolder(home, o), /home folder/);
+  assert.throws(() => inputFolder(path.dirname(home), o), /home folder/);
+  for (const bad of [mk(".ssh"), mk(".config", "gh"), mk("work", ".git"), mk("Library", "Keychains"), mk("AppData", "Roaming"), mk("arc", "x"), o.own]) assert.throws(() => inputFolder(bad, o), /keys and sign-ins/, bad);
+  const good = mk("work", "sales");
+  assert.equal(inputFolder(good, o), fs.realpathSync.native(good));
+  if (process.platform !== "win32") {
+    fs.symlinkSync(path.join(home, ".ssh"), path.join(home, "work", "innocent"));
+    assert.throws(() => inputFolder(path.join(home, "work", "innocent"), o), /keys and sign-ins/, "through a link");
+  }
 });
 
 test("an agent given its own tools has those and no others", async () => {

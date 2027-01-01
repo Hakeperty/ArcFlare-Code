@@ -769,7 +769,7 @@ sends a form on one. A link and typing without sending are not asked about. With
 | Option | What it does |
 | --- | --- |
 | `-p "task"` | The task. Without it you type it; after an answer you can go on with the next |
-| `--folder <dir>` | Let it read a folder of yours, as `/input`. It cannot change it |
+| `--folder <dir>` | Let it read a folder of yours, as `/input`. It cannot change it. Hidden folders such as `~/.ssh`, and your whole home folder, are refused |
 | `--allow a.com,b.org` | Sites (and their subdomains) it may reach without asking |
 | `--rebuild` | Build the container again, with today's Chromium and Debian |
 

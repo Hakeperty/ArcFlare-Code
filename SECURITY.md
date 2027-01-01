@@ -78,8 +78,8 @@ the model writes is treated as hostile. The limits do not depend on the model:
 
 - **No network.** The container is started with `--network none`. Its only way out is a pipe to ArcFlare, which opens each
   connection itself: to sites you allowed, on ports 80 and 443, and never to an address on your computer or network.
-- **None of your files.** Only a new, empty work folder is writable. `--folder` is mounted to read only, and a folder that
-  holds your home folder is refused.
+- **None of your files.** Only a new, empty work folder is writable. `--folder` is mounted to read only. Refused are a
+  folder that holds your home folder, hidden folders such as `~/.ssh`, `~/Library`, `AppData` and ArcFlare's own.
 - **No keys and no rights.** Your environment is not passed on. All capabilities are dropped, and processes and memory are
   limited.
 
