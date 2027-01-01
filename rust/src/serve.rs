@@ -163,6 +163,8 @@ fn start(cfg: &Value, exe: &Path, port: u16) -> std::io::Result<(Child, Value)> 
         let root = cfg["modelsRoot"].as_str().filter(|r| !r.is_empty()).map(PathBuf::from).or_else(|| models::roots().into_iter().next());
         if let Some(root) = root { cmd.env("LLAMA_CACHE", root); }
     }
+    // No calls from websites (lib/engine.js says why), unless the user set which ones may.
+    if env("LLAMA_ARG_CORS_ORIGINS").is_none() { cmd.env("LLAMA_ARG_CORS_ORIGINS", "localhost"); }
     detach(&mut cmd);
     let child = cmd.spawn().inspect_err(|e| { let _ = writeln!(out, "could not start {}: {e}", exe.display()); })?;
     let run = json!({ "pid": child.id(), "port": port, "exe": exe.to_string_lossy(), "args": args, "log": log_file().to_string_lossy(), "started": now });

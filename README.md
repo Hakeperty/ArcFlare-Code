@@ -1364,6 +1364,11 @@ wrong header byte order fails here rather than only against a live Blender.
 ArcFlare serves the OpenAI API on **port 11434** — Ollama's port — so tools
 already pointed at a local Ollama work with no config change.
 
+A page in your browser cannot use it: llama.cpp refuses requests that come from another website,
+or from another port on this computer. To allow a page, name its address before the server starts:
+`LLAMA_ARG_CORS_ORIGINS=https://example.com arcflare serve --restart` (several with commas, `*` for
+all; on Windows `set` the variable first). Programs that are not a browser are not affected.
+
 When it does need to write config, it backs the file up first
 (`<file>.arcflare-bak`) and only touches the keys it owns.
 

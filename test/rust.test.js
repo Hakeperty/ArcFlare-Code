@@ -197,6 +197,7 @@ test("serve starts the server, leaves it running, and stop ends it", needsFake, 
   assert.deepStrictEqual(seen[1], seen[0]);
   assert.match(seen[1].first.out, /starting llama-server… 0s\n.*ready on 127\.0\.0\.1:\d+\n.*\/v1\n$/);
   assert.match(seen[1].log, /models in \/some\/models/);
+  assert.match(seen[1].log, /websites: localhost/);
   assert.match(seen[1].stopped.out, /stopped/);
 });
 

@@ -17,6 +17,7 @@ run it.
 | A model, or a prompt injection it read | Run a destructive or exfiltrating command | Tool approval (below), plus a refusal list for obviously destructive commands. The refusal list is a seatbelt, not a boundary |
 | The update channel | Ship you code | Updates come only from the official repository, show what they install and ask first; npm installs are pinned to an exact commit |
 | Someone with your remote-control link | Type into your session | The key is 192 random bits, carried in the URL fragment (never sent to the server); the relay stores only its SHA-256. `/rc off` ends it, `arcflare rc new` replaces the key |
+| A website open in your browser | Use your model through the local API, or read its answers | ArcFlare starts llama.cpp with `LLAMA_ARG_CORS_ORIGINS=localhost`, which refuses pages from any other address, also another port on this computer. Set that variable yourself to allow some. It needs a llama.cpp build that knows it. LM Studio, Strata and Basalt have their own rules |
 | Malware already on your machine | Read `~/.arcflare` | Out of scope. OAuth tokens there are files: `0600` on macOS/Linux, ACL'd to your user on Windows |
 
 ## What runs with your privileges
