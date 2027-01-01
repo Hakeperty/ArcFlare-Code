@@ -187,7 +187,7 @@ class Call:
         if self.cfg.get("model"):
             body["model"] = self.cfg["model"]
         r = urllib.request.Request(self.cfg["brain"] + "/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
-        with urllib.request.urlopen(r, timeout=60) as f:
+        with urllib.request.urlopen(r, timeout=30) as f:
             for line in f:
                 if line.startswith(b"data: {"):
                     c = (json.loads(line[6:]).get("choices") or [{}])[0]
@@ -196,10 +196,13 @@ class Call:
                         yield t
 
     def warm(self):
+        """False when the model is at work for somebody else, or not there: then the phone must not ring."""
         try:
             list(self.ask(warm=True))
+            return True
         except Exception as e:
             log("the model did not answer:", e)
+            return False
 
     def note(self, who, text):
         self.talk.append({"who": who, "text": text})
@@ -245,9 +248,10 @@ class Call:
         threading.Thread(target=self.speak, args=(turn, self.ask()), daemon=True).start()
 
     def run(self):
+        if not self.warm():
+            return self.wire.send("h", {"why": "the model is busy or not running"})
         self.speak(0, iter([self.cfg["say"]]))      # made before it rings, said when they pick up
         self.wire.send("r")
-        threading.Thread(target=self.warm, daemon=True).start()
         up, buf, quiet = False, b"", 0
         while True:
             kind, d = self.wire.read()

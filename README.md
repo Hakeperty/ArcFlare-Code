@@ -903,7 +903,8 @@ when the app is closed and away from home, and the local model talks with you: a
 once with `arcflare phone call setup` (about 950 MB on disk: speech models that run on the processor, so the graphics card stays
 with your model; `--brain http://127.0.0.1:<port>/v1` uses another model server on this computer), restart the hub, then
 switch on **Calls from your computer** in the app under Tools. `--context <file>` tells the model what the call is about,
-`--urgent` also rings when calls are muted and outside the hours you set, `--json` prints what was said. A spoken yes never approves a command.
+`--urgent` also rings when calls are muted and outside the hours you set, `--json` prints what was said. The phone
+does not ring while the model is busy, and a call ends after 15 minutes. A spoken yes never approves a command.
 Google's push service wakes the app and gets only an encrypted blob through arcflare.net; the talk goes encrypted between
 the phone and your computer. Needs Google Play services on the phone.
 

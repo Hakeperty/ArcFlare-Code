@@ -21,7 +21,7 @@ const out = (t, d) => { const h = Buffer.alloc(5); h.write(t, 0, "latin1"); d = 
 let b = Buffer.alloc(0), cfg;
 process.stdin.on("data", (d) => { b = Buffer.concat([b, d]);
   while (b.length >= 5 && b.length >= 5 + b.readUInt32BE(1)) { const t = String.fromCharCode(b[0]), n = b.readUInt32BE(1), m = b.subarray(5, 5 + n); b = b.subarray(5 + n);
-    if (t === "c") { cfg = JSON.parse(m); if (cfg.say === "crash") { console.error("no such model"); process.exit(3); } out("r", ""); }
+    if (t === "c") { cfg = JSON.parse(m); if (cfg.say === "busy") return out("h", JSON.stringify({ why: "the model is busy or not running" })); if (cfg.say === "crash") { console.error("no such model"); process.exit(3); } out("r", ""); }
     if (t === "g") { out("t", JSON.stringify({ who: "agent", text: cfg.say + "|" + cfg.context + "|" + cfg.brain })); out("a", "hello!"); }
     if (t === "a") { if (m.toString() === "bye!") out("h", JSON.stringify({ why: "the talk was finished" })); else { out("f", ""); out("a", m); } } } });`;
 
@@ -123,6 +123,13 @@ test("decline, hang up, no answer and a lost connection each end the call with t
   assert.strictEqual(back.ws.readyState, WebSocket.OPEN, "it is not cut off after it came back");
   back.ws.close();
   assert.strictEqual((await ended(x.id)).why, "the connection to the phone was lost");
+});
+
+test("the phone does not ring while the model is busy", async (t) => {
+  const { phone, live, ended } = await setup(t);
+  const { id } = await live.start({ say: "busy" });
+  const r = await ended(id);
+  assert.deepStrictEqual([r.status, r.why, phone.pushes.length], ["failed", "the model is busy or not running", 0]);
 });
 
 test("it does not ring when muted, without a phone, for a phone that is no longer paired, or when the voice fails", async (t) => {
