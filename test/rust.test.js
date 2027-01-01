@@ -762,6 +762,13 @@ test("pull fetches the same files, goes on where it stopped and gives up with th
     await both(["me/parts"]); // no Q4_K_M: the first
     await both(["me/parts:no"], { code: 1 });
 
+    repo("me/draft", ["eagle3-oss-BF16.gguf", "eagle3-oss-Q8_0.gguf", "oss-MXFP4.gguf"]); // the draft model is listed first
+    assert.match((await both(["me/draft"])).said.out, /oss-MXFP4\.gguf/);
+    assert.match((await both(["me/draft:Q8_0"], { code: 1 })).said.out, /it has: MXFP4/);
+    await both(["me/draft:eagle3-oss-Q8_0"]);
+    repo("me/only", ["mtp-M-Q8_0.gguf"]);
+    await both(["me/only"]);
+
     const { files: [one] } = repo("me/one", [file("One-Q4_K_M.gguf", 700000)]);
     const name = one.rfilename;
     repos["me/old"] = repos["me/one"];

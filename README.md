@@ -98,7 +98,7 @@ arcflare doctor
   ✓ Hermes         ...\hermes\bin\hermes.exe
   ✓ Hermes Desktop ...\hermes\bin\hermes.exe
   ✓ Codex CLI      ...\hermes\node\codex
-  ✓ mcp server    26 tools · arcflare mcp
+  ✓ mcp server    47 tools · arcflare mcp
   ✓ blender       C:\Program Files\Blender Foundation\Blender 5.2\blender.exe
   · blender bridge port 9886 — not running (headless still works)
   · server        stopped
@@ -115,6 +115,8 @@ arcflare doctor
 | `arcflare run <model> "question"` | One answer, then exit. Reads piped text too: `git diff \| arcflare run <model> "review this"`. The model stays loaded for the next question; `arcflare stop` frees the memory |
 | `arcflare agent [model]` | Coding agent: tools, MCP, skills |
 | `arcflare agent --continue` / `--resume [id]` | Pick up the latest saved session, or choose one |
+| `arcflare sandbox [model] -p "task"` | A model with a browser and a shell in a closed container (needs Docker) |
+| `arcflare github [model] --repo owner/name` | Answer your comments on GitHub that start with `/arc`, also from your phone |
 | `arcflare mcp` | Run the machine server on stdio (for any MCP client) |
 | `arcflare mcp --install` | Register it in `~/.arcflare/mcp.json` |
 | `arcflare use <harness> [model]` | Configure and launch a harness |
@@ -749,6 +751,61 @@ configuration. Its twenty-six
 tools cost 498 tokens of index instead of 3,106 of schemas, and `--no-machine`
 or `ARCFLARE_NO_MACHINE=1` turns it off.
 
+## The sandbox
+
+```
+arcflare sandbox -p "Read /input/sales.csv, add up the amounts and write total.txt" --folder ./sales
+```
+
+`arcflare sandbox` lets a local model do a task with a browser, a shell, Python, Node and git, in a container instead of on
+your computer. The idea is NVIDIA's [NOCA](https://github.com/NVIDIA/NOCA), an agent whose limits are kept outside the
+model; no code of it is used.
+
+**Inside, it is never asked about.** The container has no network card, none of your files and no keys, so the model runs
+commands, writes files and uses its own pages without asking.
+
+**You are asked when something reaches outside:** the first time it wants a website, and before it presses a button or
+sends a form on one. A link and typing without sending are not asked about. With no terminal to ask in, the answer is no.
+
+| Option | What it does |
+| --- | --- |
+| `-p "task"` | The task. Without it you type it; after an answer you can go on with the next |
+| `--folder <dir>` | Let it read a folder of yours, as `/input`. It cannot change it. Hidden folders such as `~/.ssh`, and your whole home folder, are refused; hidden files inside the folder you name can be read |
+| `--allow a.com,b.org` | Sites (and their subdomains) it may reach without asking |
+| `--rebuild` | Build the container again, with today's Chromium and Debian |
+
+What it makes is in `~/.arcflare/sandbox/<date>-<id>`. The container is deleted when you leave. Ctrl+C stops the model.
+
+It needs [Docker](https://docs.docker.com/get-started/get-docker/) on Windows, macOS or Linux. The first start builds the
+container from Docker Hub and Debian. Websites work over HTTP/1.1 only, so a page that needs WebSockets may not. It works with pages as text: it does not see pictures or control a desktop yet.
+What it protects against, and what not, is in [SECURITY.md](SECURITY.md).
+
+## Questions from GitHub
+
+```
+arcflare github qwen --repo you/project,you/other
+```
+
+While this runs, write a comment on a pull request or an issue, in the GitHub app on your phone or anywhere else:
+
+```
+/arc how do I solve this merge conflict?
+```
+
+The model on your computer reads the pull request and answers in a new comment, under your name. It gets the description
+and the changes, and with a merge conflict also what the other branch changed in the same files. On an issue it gets the
+issue and its first 100 comments. `/arc` alone asks for a review.
+
+- **Only you can ask.** It answers the account that the GitHub CLI is signed in with (`gh auth login`), or that `GH_TOKEN`
+  belongs to. A fine-grained token needs "Issues" and "Pull requests", read and write, on those repositories.
+- **It can only answer.** The model has no tools here. It does not fetch or run the code, push or merge. You solve the
+  conflict yourself.
+- **Anyone who can see the repository can read the answers.** ArcFlare says at the start which ones are public.
+
+It looks for new comments every 20 seconds, and only sees those written while it runs. Comments on a line of code are not
+seen. At most 60,000 characters are read, less with a small context, and the answer says when something was left out. The
+model stays loaded after an answer; `arcflare stop` frees the memory.
+
 ## The machine server
 
 `arcflare mcp` is an MCP server for the computer it runs on: it opens things,
@@ -1372,6 +1429,7 @@ lib/mcp/          the machine server: transport, processes, projects, probes,
                   desktop control, Blender
 lib/gen/          3D generation: model registry, setup, the Python worker
 lib/rc.js         remote control: key, relay session, the two-source prompt
+lib/github.js     arcflare github: questions in GitHub comments
 lib/update.js     update checks and installs, online and offline
 lib/report.js     arcflare report: validate and send to arcflare.net
 lib/harness-update.js  arcflare harness update: plan and run each updater

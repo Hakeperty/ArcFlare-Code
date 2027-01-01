@@ -3,7 +3,8 @@
 ArcFlare is a local execution environment for AI tools. It runs a model, and
 that model can run commands, start MCP servers, read and write files and, with
 the machine server, operate your desktop, all **with your privileges**. That is
-what it is for. It is not a sandbox, and nothing below turns it into one.
+what it is for. It is not a sandbox, and nothing below turns it into one. The
+exception is `arcflare sandbox`, which has [its own section](#the-sandbox).
 
 This page says what is gated, how, and what isn't, so you can decide where to
 run it.
@@ -70,12 +71,53 @@ update offline from a copy you reviewed (`--from`).
 single grant to your user. `arcflare mcp logout <server>` or `--all` deletes
 them. They are refreshable credentials. Treat that file like an SSH key.
 
+## The sandbox
+
+`arcflare sandbox` (`lib/sandbox/`) runs a model's tools in a Docker container. The model and ArcFlare stay outside; what
+the model writes is treated as hostile. The limits do not depend on the model:
+
+- **No network.** The container is started with `--network none`. Its only way out is a pipe to ArcFlare, which makes each
+  web request itself: to sites you allowed, on ports 80 and 443, and never to an address on your computer or network.
+- **A request cannot slip to another site.** The container does not get a tunnel, in which a command could ask a shared
+  server (Cloudflare, say) for a site you did not allow. ArcFlare reads each request and sends it again under the allowed
+  site's own name, and checks that site's certificate. To do that it sees the content of https requests from the sandbox, on
+  your computer; it keeps none of it.
+- **None of your files.** Only a new, empty work folder is writable. `--folder` is mounted to read only. Refused are a
+  folder that holds your home folder, hidden folders such as `~/.ssh`, `~/Library`, `AppData` and ArcFlare's own.
+- **No keys and no rights.** Your environment is not passed on. All capabilities are dropped, and processes and memory are
+  limited.
+
+What it does not do:
+
+- **The list of sites is the boundary, the questions about buttons are not.** A command can send data to any site you
+  allowed without a question. Allow a site only if the model may also send it what is in `--folder`.
+- **Everything in `--folder` can be read,** hidden files in it too, such as `.env` or a `.ssh` inside it. Only the folder you
+  name is checked, not what it holds. The start of a session names the hidden items at its top.
+- Allowing a site allows its subdomains. On shared hosts (`github.com`, say) that includes other people's pages.
+- Typing into a page is not asked about, but some pages send what is typed before you press anything.
+- Chromium's own sandbox is off in the container, so a page that breaks out of the browser is in the container, and what
+  holds it there is Docker and the Linux kernel.
+- Results are made by a model that may have read hostile pages. Look at a script before you run it on your computer.
+
+## Questions from GitHub
+
+`arcflare github` (`lib/github.js`) asks GitHub for new comments. Nothing connects in, and no self-hosted runner is
+installed: GitHub [advises against those](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners)
+on public repositories, where a pull request from a stranger could run code on your computer.
+
+- Only comments by the account of the token are answered, compared by its number and not its name. Whoever can write
+  comments as you, such as an app you gave access, can ask too.
+- A pull request can hold text that steers the model. The model has no tools, so the worst it can do is a wrong answer
+  posted under your name. In an answer, `@name` is broken up so that it mentions nobody and starts no bot, pictures are
+  not loaded, a link shows where it goes, and the first line is always ours, so an answer is never a command to another bot.
+- Errors are shown in the terminal and not posted, because they can hold paths of your computer.
+
 ## Recommendations
 
 - Run auto mode only on code you trust. On anything else, approve each tool.
 - Read a repo's `.mcp.json` before trusting it, and look at the "sends …" lines.
 - Don't keep secrets you don't need in the environment you start ArcFlare from.
-- For real isolation, run ArcFlare (or the harness) in a container, a VM, or a
+- For real isolation, use `arcflare sandbox`, or run ArcFlare (or the harness) in a container, a VM, or a
   separate user account. Nothing inside the process is a substitute.
 - Leave the machine server off unless a harness needs it, and prefer
   `--no-open` when it doesn't need the desktop.

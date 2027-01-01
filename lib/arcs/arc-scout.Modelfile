@@ -6,7 +6,7 @@
 # arcflare: needs web
 # arcflare: base spark-x2.6-4b XHToken/Spark-X2.6-4B-GGUF:Q4_K_M 5GB Apache-2.0
 # arcflare: base granite-4.2-8b ibm-granite/granite-4.2-8b-GGUF:Q4_K_M 7GB Apache-2.0
-# arcflare: base gpt-oss ggml-org/gpt-oss-20b-GGUF 14GB Apache-2.0
+# arcflare: base gpt-oss ggml-org/gpt-oss-20b-GGUF:MXFP4 14GB Apache-2.0
 # arcflare: base qwen3.8-27b unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M 20GB Apache-2.0
 
 FROM unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M
