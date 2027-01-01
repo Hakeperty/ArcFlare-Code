@@ -124,3 +124,8 @@ test("a search that finds nothing exits 1, and one that finds something exits 0"
   assert.deepStrictEqual(JSON.parse(json.stdout), []);
   assert.strictEqual(cli(["shop", "qwen", "--json"]).status, 0);
 });
+
+test("a reader that stops early, such as head, is no error", { skip: process.platform === "win32" && "no sh" }, () => {
+  const r = spawnSync("sh", ["-c", '{ sleep 1; "$0" "$1" shop --json; echo "exit $?" >&2; } | true', process.execPath, BIN], { encoding: "utf8", timeout: 20000 });
+  assert.strictEqual(r.stderr, "exit 0\n");
+});
