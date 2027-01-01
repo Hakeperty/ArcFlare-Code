@@ -223,6 +223,9 @@ test("hub <-> phone happy path, long polls, revocation", async () => {
     eq("head", r.j.head, 2);
     eq("after=1", (await cGet(a, cha, 1, 0)).j.frames.length, 1);
     eq("after=head", (await cGet(a, cha, 2, 0)).j.frames.length, 0);
+    const asked = Date.now();
+    eq("a phone that is ahead (the hub was restarted) is told at once", (await cGet(a, cha, 99, 10)).j.head, 2);
+    assert.ok(Date.now() - asked < 3000);
     eq("other token GET on a bound channel -> 403", (await cGet(b, cha)).status, 403);
     eq("other token POST on a bound channel -> 403", (await cPost(b, cha, [mkFrame()])).status, 403);
     const t0 = Date.now();
