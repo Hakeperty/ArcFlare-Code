@@ -181,7 +181,7 @@ class Player:
         if not left or len(left) == 1 and left[0].endswith("?"):
             return False
         words = re.findall(r"[a-z]+", text.lower())
-        return set(words) <= NODS or self.turn == 0 and len(words) < 3      # the "Hello?" as they pick up, often misheard
+        return set(words) <= NODS or self.turn == 0 and len(words) < 3 and not {"stop", "wait", "bye"} & set(words)     # the "Hello?" as they pick up, often misheard
 
     def _run(self):
         while True:

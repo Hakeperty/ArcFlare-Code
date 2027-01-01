@@ -170,7 +170,7 @@ assert 1000 <= ms() <= 1700, ms()
 before = ms()
 p.pause()
 left = sum(len(x[1]) for x in p.q) / 48
-assert p.nod("Yeah, okay.") and p.nod("No."), "the first line goes on"
+assert p.nod("Yeah, okay.") and p.nod("No.") and not p.nod("Stop."), "the first line goes on"
 p.turn = 1
 assert not p.nod("Stop.") and not p.nod("You are cut off")
 p.turn = 0
