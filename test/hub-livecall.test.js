@@ -170,11 +170,24 @@ assert 1000 <= ms() <= 1700, ms()
 before = ms()
 p.pause()
 left = sum(len(x[1]) for x in p.q) / 48
+assert p.nod("Yeah, okay.") and p.nod("No."), "the first line goes on"
+p.turn = 1
+assert not p.nod("Stop.") and not p.nod("You are cut off")
+p.turn = 0
 assert before + left > 2500 and p.spoken == ["one"], (before, left, p.spoken)
 p.paused = False
 end = time.monotonic() + 10
 while p.busy() and time.monotonic() < end: time.sleep(0.02)
 assert abs(ms() - before - left) < 1, (ms(), before, left)
+assert not p.nod("Yes."), "the voice was silent: that is an answer"
+p.put(0, "Is it clear?", bytes(48000)); assert not p.nod("Yes."), "it answers the question"
+p.q.clear()
+g = livecall.Gate()
+assert [g.step(i, 0.01) for i in range(5)] == [None, None, None, 0, 1], "all is heard until the person spoke"
+g.last = [0.12, 0.12]; g.learn()
+assert [g.step(i, 0.01) for i in range(30)][14:] == [None] * 16, "others in the background are not"
+assert [g.step(i, 0.1 if i == 3 else 0.01) for i in range(20)][3:] == list(range(13)) + [None] * 4, "the person is, with what is around it"
+assert list(livecall.sentences(["Well, I do not know, Harry. It is 1.2, ", "I think."])) == ["Well, I do not know, Harry.", "It is 1.2, I think."]
 assert p.new_turn() == (1, ["one", "two"]) and [k for k, _ in got if k != "a"] == ["s", "f", "s"], got
 `, path.join(__dirname, "..", "lib", "hub")], { encoding: "utf8" });
   assert.strictEqual(r.status, 0, r.stderr);

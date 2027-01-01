@@ -8,7 +8,7 @@ person speaks, and the model is told only the sentences that were said out loud.
 stdin and stdout carry messages: one byte of type, four bytes of length (big endian), the data.
   in:  c config (JSON, first), g the person picked up, a their voice (16 kHz, 16-bit mono)
   out: r ready (the first line is made), a speech (24 kHz, 16-bit mono, sent a second ahead), f drop what is not played yet,
-       s a sentence begins (JSON text), t a turn (JSON {who, text}), h hang up (JSON {why})
+       s a sentence begins (JSON text), t a turn (JSON {who, text}), l a line for the log (JSON text), h hang up (JSON {why})
 """
 import json
 import os
@@ -24,6 +24,7 @@ import numpy as np
 
 MIC, OUT = 16000, 24000     # what the recogniser wants, what the voice makes
 QUIET_S = 45
+NODS = set("a ah alright aha cool fine good great hello hey hi hm hmm huh i mhm mm mmm nice oh ok okay right see sure uh uhhuh um yeah yep yes you".split())
 HANG = "[hang up]"
 RULES = """You are on a phone call with the owner of this computer. You called them. Everything you write is read out loud.
 Talk like a person on the phone: one to three short sentences, no lists, no markdown, no symbols, no emojis. Ask one thing at a time.
@@ -37,20 +38,23 @@ def log(*a):
     print(*a, file=sys.stderr, flush=True)
 
 
+def rms(a):
+    return float(np.sqrt(np.mean(a * a)))
+
+
 def sentences(pieces):
-    """Cuts streamed text into what is said in one go: a sentence, or at a comma when it gets long. The first piece is kept
-    short, because the voice makes a piece whole before any of it is heard. A dot inside a number or a version ends nothing."""
-    buf, least = "", 12
+    """Cuts streamed text into what is said in one go: a sentence, or at a comma when it gets very long: a piece that
+    ends in a comma sounds cut off. A dot inside a number or a version ends nothing."""
+    buf = ""
     for p in pieces:
         buf += p
         while True:
-            m = re.search(r"[.!?][\"')]*\s+|\n+|(?<=.{%d})[,;:]\s+" % least, buf)
+            m = re.search(r"[.!?][\"')]*\s+|\n+|(?<=.{120})[,;:]\s+", buf)
             if not m:
                 break
             s, buf = buf[:m.end()].strip(), buf[m.end():]
             if s:
                 yield s
-                least = 50
     if buf.strip():
         yield buf.strip()
 
@@ -170,6 +174,15 @@ class Player:
         with self.lock:
             return bool(self.q) or self.at > time.monotonic()
 
+    def nod(self, text):
+        """True for an "okay" while the voice still talks: nothing to stop for, unless it answers the question just asked."""
+        with self.lock:
+            left = list(dict.fromkeys([x[1] for x in self.sent] + [x[0] for x in self.q]))
+        if not left or len(left) == 1 and left[0].endswith("?"):
+            return False
+        words = re.findall(r"[a-z]+", text.lower())
+        return set(words) <= NODS or self.turn == 0 and len(words) < 3      # the "Hello?" as they pick up, often misheard
+
     def _run(self):
         while True:
             with self.lock:
@@ -189,10 +202,36 @@ class Player:
             time.sleep(0.02)
 
 
+class Gate:
+    """Silences people in the background: what is much quieter than the person on the phone was so far. It opens 0.1 s
+    before a loud enough moment and closes 0.3 s after it, so that the soft ends of words stay."""
+    SHARE = 0.2     # shortcut: loudness only, tell voices apart by their sound if somebody as loud as the person disturbs
+    BEFORE, AFTER = 3, 10       # in steps of 32 ms
+
+    def __init__(self):
+        self.level, self.wait, self.left, self.last = 0.0, [], 0, [0.0, 0.0]
+
+    def learn(self):
+        """The last steps were speech. The softer one of two counts, so that a bang does not."""
+        self.level = max(self.level, 0.8 * min(self.last))
+
+    def step(self, block, loudness):
+        """Takes one step and gives back the one from 0.1 s ago, or None for silence."""
+        self.level *= 0.9995    # halves in 45 s: somebody who talks softer later is heard again
+        self.last = [self.last[1], loudness]
+        self.wait.append(block)
+        self.left = self.BEFORE + self.AFTER if loudness >= self.level * self.SHARE else self.left - 1
+        if len(self.wait) <= self.BEFORE:
+            return None
+        block = self.wait.pop(0)
+        return block if self.left > 0 else None
+
+
 class Call:
     def __init__(self, wire, cfg):
         self.wire, self.cfg, self.talk = wire, cfg, []
         self.sp, self.pl = Speech(cfg["models"], cfg.get("threads") or 4), Player(wire)
+        self.gate = Gate()
 
     def ask(self, warm=False):
         """The model's answer as it is written. warm: only reads the instructions in, so that the first answer comes fast."""
@@ -260,12 +299,11 @@ class Call:
 
     def heard(self, samples):
         text = self.sp.hear(samples)
-        if not re.search(r"\w", text):
-            self.pl.paused = False      # a cough or a noise: go on where the voice stopped
+        if not re.search(r"\w", text) or self.pl.nod(text):
+            self.wire.send("l", "a noise or a short word, the voice goes on")
+            self.pl.paused = False      # where it stopped
             return
-        if self.pl.turn == 0 and self.pl.busy() and len(text.split()) < 3:
-            self.pl.paused = False      # "Hello?", as people pick up: the first line goes on
-            return
+        self.wire.send("l", "they said something and stopped 0.7 s ago")
         self.pl.pause()
         turn, said = self.pl.new_turn()
         for s in said:
@@ -289,12 +327,15 @@ class Call:
                 continue
             buf += d
             while len(buf) >= 1024:
-                self.sp.vad.accept_waveform(np.frombuffer(buf[:1024], np.int16).astype(np.float32) / 32768)
+                a = np.frombuffer(buf[:1024], np.int16).astype(np.float32) / 32768
                 buf = buf[1024:]
+                a = self.gate.step(a, rms(a))
+                self.sp.vad.accept_waveform(np.zeros(512, np.float32) if a is None else a)
                 if self.sp.vad.is_speech_detected():
                     quiet, loud = time.monotonic(), loud + 1
-                    if loud > 5:
-                        self.pl.pause()     # they speak: be quiet. A click or a cough of under 0.3 s does not cut the voice
+                    self.gate.learn()
+                    if loud > 18:
+                        self.pl.pause()     # they speak: be quiet. Under 0.7 s it is decided in heard(), by the words
                 else:
                     loud = 0
                 while not self.sp.vad.empty():

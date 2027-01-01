@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 // A whole real call with the real voice (arcflare phone call setup first): a pretend phone and person, a pretend model.
-// The person says hello into the first line, listens, asks for a long story, interrupts it, asks something else and says goodbye.
+// Somebody else talks in the background all the time. The person says hello into the first line, listens, asks for a long story, interrupts it, asks something else and says goodbye.
 //   node scripts/livecall-e2e.js
 const assert = require("node:assert");
 const fs = require("fs");
@@ -13,7 +13,7 @@ const { LiveCalls, worker } = require("../lib/hub/livecall");
 const { fakePhone, connect } = require("../test/_livecall-phone");
 
 const LONG = "Sure. " + ["one", "two", "three", "four", "five", "six"].map((n) => `This is sentence number ${n}, and it keeps going for quite a while.`).join(" ");
-const LINES = ["Yes, tell me everything about it.", "Stop. Which version is it?", "Okay, thank you, bye bye.", "Hello?"];
+const LINES = ["Yes, tell me everything about it.", "Stop. Which version is it?", "Okay, thank you, bye bye.", "Hello?", "I went to the market yesterday and bought some apples, and then the bus was late again, so we walked home together."];
 const MAKE = `
 import sys, types, numpy as np
 sys.path.insert(0, sys.argv[1]); import livecall, json
@@ -69,10 +69,10 @@ const later = (ms) => new Promise((r) => setTimeout(r, ms));
   await c.open;
   c.say("ringing");
   c.say("answer");
-  let mic = Buffer.alloc(0), at = Date.now();
+  let mic = Buffer.alloc(0), at = Date.now(), b = 0, talked = false;
   const tick = setInterval(() => {
     now();
-    for (; at < Date.now(); at += 20) { const f = Buffer.alloc(640); mic.copy(f, 0, 0, 640); mic = mic.subarray(640); if (c.ws.readyState === 1) c.send("a", f); }
+    for (; at < Date.now(); at += 20) { const f = Buffer.alloc(640); mic.copy(f, 0, 0, 640); mic = mic.subarray(640); if (talked) for (let i = 0; i < 640; i += 2, b = (b + 2) % lines[4].length) f.writeInt16LE(Math.max(-32768, Math.min(32767, f.readInt16LE(i) + (lines[4].readInt16LE(b) * 0.1 | 0))), i); if (c.ws.readyState === 1) c.send("a", f); }
   }, 10);
   const quiet = async () => { await later(500); while (Date.now() - lastSound < 2200) await later(20); };
   const say = async (i) => { const from = Date.now(); mic = lines[i]; while (mic.length) await later(5); return { from, to: Date.now() }; };
@@ -83,6 +83,7 @@ const later = (ms) => new Promise((r) => setTimeout(r, ms));
   await quiet();
   flushed = 0;
   let s = await say(0);
+  talked = true;
   console.log(`first answer ${await answer(s.to)} s after they stopped talking`);
   await later(4000);
   flushed = 0;
@@ -101,7 +102,8 @@ const later = (ms) => new Promise((r) => setTimeout(r, ms));
   const said = r.turns.filter((t) => t.who === "agent").map((t) => t.text).join(" ");
   assert.deepStrictEqual([r.status, r.why], ["ended", "the talk was finished"]);
   assert.ok(said.startsWith("Hi, the desktop release is ready. Do you have a minute?"), "a hello does not cut the first line");
-  assert.ok(flushed && stop < 1.2, "it stops when it is interrupted");
+  assert.ok(!/market|apples|bus|walked/i.test(JSON.stringify(r.turns)), "somebody in the background is not heard");
+  assert.ok(flushed && stop < 1.6, "it stops when it is interrupted");
   assert.ok(/1\.13\.1/.test(said) && !said.includes("number six"), "only what was said out loud is in the transcript");
   assert.ok(asked.length >= 3 && !JSON.stringify(asked[1]).includes("number six"), "the model is told only what was said out loud");
   console.log("ok");
