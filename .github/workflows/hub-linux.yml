@@ -14,6 +14,11 @@ on:
 permissions:
   contents: read
 
+# A new push cancels the older run of the same branch or pull request. Runs on main have a group each, so none is cancelled.
+concurrency:
+  group: hub-linux-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   hub:
     runs-on: ubuntu-latest
