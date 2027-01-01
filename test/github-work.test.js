@@ -177,3 +177,28 @@ test("github work: one comment shows the progress, without commands or what the 
   const quiet = await github.live(async () => { throw new Error("no"); }, "o/r", 7, { model: "tiny", log() {} });
   quiet.step("bash"); await quiet.end("Done");
 });
+
+test("github work: a model that only reads is told to begin, until it has changed a file", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "arc-nudge-"));
+  const old = process.env.ARCFLARE_HOME;
+  process.env.ARCFLARE_HOME = home;
+  t.after(() => { if (old === undefined) delete process.env.ARCFLARE_HOME; else process.env.ARCFLARE_HOME = old; fs.rmSync(home, { recursive: true, force: true }); });
+  let changed = "";
+  const told = [];
+  const sandbox = {
+    Policy: class {}, makeTools: (o) => o,
+    open: async () => ({ tools: [], close() {}, call: async (name, { command = "" }) => (/status --porcelain/.test(command) ? `${changed}arc-ok` : name === "bash" ? "arc-ok" : "text") }),
+  };
+  class Agent {
+    constructor(o) { this.o = o; }
+    async send() {
+      for (let i = 1; i <= 75; i++) {
+        if (i === 60) changed = " M a.js\n";
+        if (/no file is changed yet/.test(await this.o.tools.call("read_file", { path: "a.js" }))) told.push(i);
+      }
+      return { ok: true, content: "done" };
+    }
+  }
+  await gw.work({ ready: { sites: [] }, load: async () => ({ port: 1, id: "m", ctx: 9000 }), tarball: Buffer.from(""), build: async () => "", log() {}, sandbox, Agent });
+  assert.deepEqual(told, [25, 50]);
+});
