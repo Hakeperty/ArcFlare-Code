@@ -1395,7 +1395,7 @@ A page in your browser cannot use it: llama.cpp refuses requests that come from 
 or from another port on this computer. To allow a page, name its address before the server starts:
 `LLAMA_ARG_CORS_ORIGINS=https://example.com arcflare serve --restart` (several with commas, `*` for
 all; on Windows `set` the variable first). Programs on this computer are not affected. One in
-Docker that calls `host.docker.internal` is: allow `http://host.docker.internal:11434`.
+Docker Desktop that calls `host.docker.internal` is: allow `http://host.docker.internal:11434`.
 
 When it does need to write config, it backs the file up first
 (`<file>.arcflare-bak`) and only touches the keys it owns.
