@@ -14,6 +14,16 @@ Still to do: a run with llama-quantize (Q4_K_M), a larger model on a GPU, and ho
 Studio's private settings and that LM Studio's App Terms allow integration only "through Company published interfaces".
 If LM Studio objects, remove it together with its post and its row on the commands page.
 
+## The sandbox (`arcflare sandbox`): goals
+
+Asked for by the owner on 2027-01-01: ArcFlare's own take on NVIDIA's NOCA, as safe as a sandbox makes it, on Windows,
+macOS and Linux, with a local model. The first version has a browser (as text), a shell and files. Next, in order:
+
+1. **A desktop to watch.** A screen inside the sandbox that a model with vision can use, that you can see live and take over
+   with the mouse, and new instructions while it works (today: Ctrl+C, then type).
+2. **Try it on Windows and macOS.** It has run on Linux only.
+3. Voice, after that.
+
 ## Moving to Rust
 
 The owner asked for this on 2026-12-22, in steps, on the working branch. The plan, what is done and how to test it are in
