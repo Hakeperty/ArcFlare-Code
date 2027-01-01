@@ -116,7 +116,7 @@ arcflare doctor
 | `arcflare agent [model]` | Coding agent: tools, MCP, skills |
 | `arcflare agent --continue` / `--resume [id]` | Pick up the latest saved session, or choose one |
 | `arcflare sandbox [model] -p "task"` | A model with a browser and a shell in a closed container (needs Docker) |
-| `arcflare github [model] --repo owner/name` | Answer your comments on GitHub that start with `/arc`, also from your phone. `--reviewer <account>` adds a reviewer you can pick |
+| `arcflare github [model] --repo owner/name` | Answer your comments on GitHub that start with `/arc`, also from your phone. `--reviewer <account>` adds a reviewer you can pick, `--work` lets `/arc do` open draft pull requests |
 | `arcflare mcp` | Run the machine server on stdio (for any MCP client) |
 | `arcflare mcp --install` | Register it in `~/.arcflare/mcp.json` |
 | `arcflare use <harness> [model]` | Configure and launch a harness |
@@ -800,8 +800,8 @@ which only comments: it never approves or blocks.
 
 - **Only you can ask.** It answers the account that the GitHub CLI is signed in with (`gh auth login`), or that `GH_TOKEN`
   belongs to. A fine-grained token needs "Issues" and "Pull requests", read and write, on those repositories.
-- **It can only answer.** The model has no tools here. It does not fetch or run the code, push or merge. You solve the
-  conflict yourself.
+- **It can only answer**, unless you start it with [`--work`](#let-it-do-the-work). The model has no tools here. It does not
+  fetch or run the code, push or merge. You solve the conflict yourself.
 - **Anyone who can see the repository can read the answers.** ArcFlare says at the start which ones are public.
 
 It looks for new comments every 20 seconds, and only sees those written while it runs. Comments on a line of code are not
@@ -830,6 +830,38 @@ that you made while ArcFlare was off are answered when it starts.
 - On a personal repository, GitHub lets everyone you invite change the code, and so can this token. ArcFlare uses it only to
   ask who it belongs to and to post reviews. The model never gets it.
 - Without the variable, ArcFlare uses the GitHub CLI's sign-in for that account, which may do more than that token.
+
+### Let it do the work
+
+```
+arcflare github qwen --repo you/project --reviewer your-bot --work
+```
+
+With `--work`, a comment such as `/arc do fix the typo on the start page` makes the model do it. It works on a copy of the
+repository in the [sandbox](#the-sandbox)'s container, so this needs Docker. The result is a **draft pull request** on a new branch.
+It never merges, and it never changes a branch that exists. On an issue it starts from the main branch, and on a pull
+request from that one's branch, for work that somebody left half done.
+
+**Standby** is for work that somebody else normally does, such as a cloud model that can run out of credits. Write an issue
+that begins with one of these lines, and the task below it:
+
+```
+/arc every 14 hours
+/arc after 2 days
+```
+
+When nobody has changed that issue or commented on it for that long, the model does the task. So whoever normally does it changes the
+issue each time, and then your computer stays out of it. `every` goes on, but waits while its last pull request is open. `after` makes one pull request.
+
+- Without `--reviewer`, the pull request is under your own name. With it, that account opens it and needs the right to change
+  code. The commit is in your name either way.
+- The sandbox reaches no website. `--allow a.com,b.org` opens some, for example to install packages. What is in the
+  repository can then be sent there too.
+- Changes in `.github` are left out, because a workflow can use the repository's secrets. So are links and files over 5 MB.
+  Files that look like keys (`.env`, `*.pem`, `*.jks` and such) are removed from the copy before the model sees it.
+- A task ends after an hour or 150 steps. Meanwhile nothing else is answered. More than 200 changed files are not sent.
+- Other programs of yours, such as GitHub Actions or a preview of your site, may run the code of the new branch.
+  [SECURITY.md](SECURITY.md#questions-from-github) says what that means.
 
 ## The machine server
 
@@ -1467,6 +1499,7 @@ lib/mcp/          the machine server: transport, processes, projects, probes,
 lib/gen/          3D generation: model registry, setup, the Python worker
 lib/rc.js         remote control: key, relay session, the two-source prompt
 lib/github.js     arcflare github: questions in GitHub comments
+lib/github-work.js  its --work: a task done in the sandbox, sent as a draft pull request
 lib/update.js     update checks and installs, online and offline
 lib/report.js     arcflare report: validate and send to arcflare.net
 lib/harness-update.js  arcflare harness update: plan and run each updater
