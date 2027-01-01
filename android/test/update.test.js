@@ -90,12 +90,12 @@ test("a failed download or a refused install abandons the session and offers Ins
   }
 });
 
-test("Cancel in Android's question is said in plain words", async () => {
+test("Cancel in Android's question is said in plain words, with Android's reason and another way", async () => {
   const u = fakeUpdater({ commit: async () => ({ status: "failed", message: "INSTALL_FAILED_ABORTED: User rejected permissions" }) });
   const s = await onUpdateScreen({ updater: u });
   s.els["upd-go"].click(); await s.tick();
   s.els["upd-go"].click(); await s.tick();
-  assert.equal(s.text("upd-error"), "Nothing was installed: the update was not confirmed.");
+  assert.match(s.text("upd-error"), /^Nothing was installed: Android says it was cancelled.*arcflare\.net\/android.*User rejected permissions/);
   assert.equal(s.text("upd-go"), "Install update");
 });
 

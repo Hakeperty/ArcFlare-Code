@@ -54,7 +54,7 @@
         await u.downloadOnline();
         go.textContent = "Installing...";
         var r = await u.commit();   // Android shows its own confirmation; resolves once it has answered
-        if (r && /INSTALL_FAILED_ABORTED/.test(r.message || "")) throw new Error("Nothing was installed: the update was not confirmed.");
+        if (r && /INSTALL_FAILED_ABORTED/.test(r.message || "")) throw new Error("Nothing was installed: Android says it was cancelled. Try again and tap Update when it asks. If it did not ask, get the app from arcflare.net/android. (" + r.message.slice(0, 120) + ")");
         if (!r || r.status !== "installed") throw new Error("The update was not installed" + (r && r.message ? ": " + r.message : "."));
         offer = null;
         els.text.textContent = "Installed.";
