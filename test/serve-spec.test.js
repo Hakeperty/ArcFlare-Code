@@ -57,9 +57,9 @@ test("a model too big for the GPU gets n-gpu-layers auto, so llama.cpp's --fit c
   assert.match(t, /\[m:q6\][\s\S]*n-gpu-layers = auto/);
 });
 
-test("streaming writes moe-cache-fit, and leaves the batch to llama.cpp unless one was chosen; off is off", () => {
-  assert.strictEqual(serve.streamFor({}), true);
-  assert.strictEqual(serve.streamFor({ stream: "off" }), false);
+test("streaming writes moe-cache-fit, and leaves the batch to llama.cpp unless one was chosen; it is off until it is switched on", () => {
+  assert.strictEqual(serve.streamFor({}), false);
+  assert.strictEqual(serve.streamFor({ stream: "on" }), true);
   const moe = { id: "m:q6", file: "/x/m.gguf", meta: { expertCount: 64 } };
   serve.writePresetFor(moe, 8192, "f16", null, true, 99, true);
   assert.match(read(), /moe-cache-fit = true/);
@@ -68,8 +68,8 @@ test("streaming writes moe-cache-fit, and leaves the batch to llama.cpp unless o
   assert.match(read(), /^ub = 512$/m);
   serve.writePresetFor(moe, 8192, "f16", 512, true);
   assert.ok(!/moe-cache/.test(read()));
-  assert.strictEqual(serve.streaming({ stream: "off" }, moe), "no");
-  assert.strictEqual(serve.streaming({}, { ...moe, meta: { expertCount: null } }), "no");
+  assert.strictEqual(serve.streaming({}, moe), "no");
+  assert.strictEqual(serve.streaming({ stream: "on" }, { ...moe, meta: { expertCount: null } }), "no");
 });
 
 test("a port held by another program is named with both ways out, also when it does not speak HTTP", async (t) => {

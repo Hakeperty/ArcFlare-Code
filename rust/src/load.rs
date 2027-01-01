@@ -83,7 +83,7 @@ pub enum Step { Loading(u64), Loaded(u64, How), NoStream, SmallerBatch, LessCont
 
 /// Loads the model with as much context as fits, and gives back the name it is served under and its context.
 /// Free memory is an estimate, so this tries: first a smaller batch, then half the context, then part of the
-/// model on the processor. A mixture-of-experts model whose weights are too big is streamed instead, when llama.cpp can.
+/// model on the processor. After arcflare stream on, a mixture-of-experts model whose weights are too big is streamed instead.
 pub fn load(cfg: &Value, exe: &Path, m: &Model, on: &mut dyn FnMut(Step)) -> Result<(String, u64), Down> {
     let port = engine::port(cfg);
     // What ArcFlare's own server holds is about to be free.
@@ -91,7 +91,7 @@ pub fn load(cfg: &Value, exe: &Path, m: &Model, on: &mut dyn FnMut(Step)) -> Res
     let (free, card) = backend::free_bytes(cfg);
     let (mut ctx, cache) = best_context(m, free);
     // As streaming() in lib/serve.js.
-    let too_big = cfg["stream"] != "off" && m.meta["expertCount"].as_f64().is_some_and(|n| n > 0.0) && card.is_some_and(|free| m.size as f64 > free - 1.5e9);
+    let too_big = cfg["stream"] == "on" && m.meta["expertCount"].as_f64().is_some_and(|n| n > 0.0) && card.is_some_and(|free| m.size as f64 > free - 1.5e9);
     let mut stream = too_big && backend::says(exe, "--help", "--moe-cache-fit");
     let old_engine = too_big && !stream;
     let ubatch = cfg["ubatch"].as_f64().or_else(|| cfg["ubatch"].as_str()?.trim().parse().ok());

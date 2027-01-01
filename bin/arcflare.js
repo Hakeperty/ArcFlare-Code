@@ -834,7 +834,7 @@ const HELP_GROUPS = [
     ["arcflare memory", "[profile]", "lean | balanced | max"],
     ["arcflare batch", "[size]", "physical batch (prefill speed vs VRAM)"],
     ["arcflare spec", "[on|off]", "n-gram speculation (faster repeated code)"],
-    ["arcflare stream", "[on|off]", "models too big for the GPU from memory or the SSD"],
+    ["arcflare stream", "[on|off]", "models too big for the GPU from memory or the SSD (off by default)"],
     ["arcflare team", "[set swarm|advisor <model> | think on|off]", "helper and advisor models for Team mode"],
     ["arcflare engine install", "", "download llama.cpp for this machine"],
     ["arcflare set-engine", "<path>", "remember where llama-server lives"],
@@ -2627,6 +2627,7 @@ async function main() {
       console.log(`  streaming: ${s.streamFor(cfg) ? c.accent("on") : "off"}`);
       console.log(`  ${c.dim("A mixture-of-experts model that is too big for the GPU keeps the parts in use there, and reads")}`);
       console.log(`  ${c.dim("the rest from memory, or from the SSD when memory is too small as well. Other models do not change.")}`);
+      console.log(`  ${c.dim("We have not measured it on a graphics card: it can be faster or slower. arcflare stream on|off")}`);
       if (exe && !s.canStream(exe)) console.log(`  ${c.red("!")} ${c.dim("this llama.cpp is too old for it:")} arcflare engine install`);
       return;
     }
