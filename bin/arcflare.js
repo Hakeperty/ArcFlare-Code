@@ -761,6 +761,7 @@ const HELP_GROUPS = [
     ["arcflare", "", "open the menu: harness, model, context"],
     ["arcflare store", "[skills|mcp|models]", "the store: skills and MCP servers for the agent, and models"],
     ["arcflare shop", "[search]", "browse the hub: what fits your GPU, what to get"],
+    ["arcflare shop best", "[--dry-run]", "download the general model that suits this GPU (--dry-run: only say which)"],
     ["arcflare pull", "<repo>[:Q]", "download a GGUF from Hugging Face"],
     ["arcflare ls", "", "list the models on this machine"],
     ["arcflare run", "<model>", "start the server and chat"],
@@ -1961,6 +1962,7 @@ function shopDetail(m, freeGb, url) {
  *   arcflare shop                 the menu: category → model → install
  *   arcflare shop <words>         search, printed as a list
  *   arcflare shop show <model>    one model in full
+ *   arcflare shop best            download the general model that fits (--dry-run)
  *   --cat <category> --fits --json --refresh · arcflare shop hub <url>
  */
 // ------------------------------------------------------------------ store ----
@@ -2162,9 +2164,31 @@ async function storeCommand(cfg, argv) {
   }
 }
 
+/** `arcflare shop best`: the general Arc's base model that fits the memory free now. The installers run it, so it fails when it picks nothing. */
+async function shopBest(cfg, dry) {
+  const arcs = require("../lib/arcs");
+  await arcs.sync({ cfg });
+  const { freeBytes, totalBytes } = deviceMemory(cfg);
+  const freeGb = freeBytes / 1e9;
+  const arc = arcs.find("arc");
+  // Without a GPU this is the computer's own memory, where a large model fits but is too slow to start with.
+  const bases = totalBytes ? arc.bases : [...arc.bases].sort((a, b) => a.gb - b.gb).slice(0, 1);
+  const local = models.discover();
+  const b = arcs.pickBase({ ...arc, bases }, { local, freeGb }).recommended;
+  const free = `${freeGb.toFixed(1)} GB free ${totalBytes ? "on the GPU" : "in memory, no GPU found"}`;
+  if (b.gb > freeGb) die(`no model picked: the smallest one needs about ${b.gb} GB, and there is ${free}. Smaller ones: arcflare shop --fits`);
+  const here = arcs.matchLocal(b, local);
+  if (here) { console.log(`  ${c.green(ui.sym.ok)} ${c.accent(here.id)} ${c.dim(`is the best fit (${free}) and is already here:`)} arcflare run ${here.id}`); return; }
+  console.log(`  ${c.dim(dry ? "would download" : "best fit:")} ${c.accent(b.slug)} ${c.dim(`(${b.license}, about ${b.gb} GB, ${free})`)}`);
+  if (dry) console.log(`  ${c.dim("the same as:")} arcflare pull ${b.ref}`);
+  else if (!runSelf(["pull", b.ref])) process.exitCode = 1;
+}
+
 async function shopCommand(cfg, argv) {
   const hub = require("../lib/hub");
   const rest = argv.slice(1);
+
+  if (rest[0] === "best") return shopBest(cfg, rest.includes("--dry-run"));
 
   if (rest[0] === "hub") {
     if (!rest[1]) { console.log(`  ${hub.hubUrl(cfg)}`); return; }

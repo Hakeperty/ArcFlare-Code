@@ -134,6 +134,7 @@ arcflare doctor
 | `arcflare gen 3d <image>` | Image → `.glb` mesh; `--prompt "…"` for text → mesh |
 | `arcflare gen tts "text"` | Text → `.wav` speech (Qwen3-TTS, Kokoro, Chatterbox, VoxCPM2, OuteTTS) |
 | `arcflare shop [search]` | Browse the model hub: what fits your GPU, and download it (`--fits`, `--cat`, `--json`, `show <model>`) |
+| `arcflare shop best` | Download the general model that suits this GPU (`--dry-run` only says which) |
 | `arcflare uninstall` | Remove ArcFlare and its files; lists everything first (`--dry-run`, `--models`, `--keep-cli`) |
 | `arcflare rc` | Remote control: QR code, key and relay (`/rc` inside a session; `arcflare rc qr` for just the code) |
 | `arcflare update` | Show what's new and install it (`--check`, `--yes`, `--pack`, `--from <tgz\|dir>` offline) |
@@ -1145,6 +1146,11 @@ size, VRAM and licence, with a **fits / tight / too big** mark against the
 memory actually free on your GPU. One keypress downloads it (`arcflare pull`)
 or sets it up (`arcflare gen setup`). Hub entries whose command is only a
 placeholder are shown as such and never run.
+
+`arcflare shop best` picks for you: the largest base model of the Arc `arc`, ArcFlare's
+general one, that fits the GPU memory free now, or its smallest when there is no GPU. Every
+one is Apache-2.0 or MIT. `--dry-run` says which without downloading. When none fits, or the
+download fails, the exit code is 1.
 
 The catalogue comes from arcflare.net/api/hub and is cached for six hours.
 Offline, the shop uses the last saved copy, or on a machine that has never been
