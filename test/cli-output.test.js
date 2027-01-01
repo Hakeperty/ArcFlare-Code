@@ -100,3 +100,16 @@ test("--help that belongs to a harness or to a prompt is left where it is", () =
     assert.strictEqual(cli(args, ran).status, 9, args.join(" "));
   }
 });
+
+test("ls --json and fit --json print only JSON, also when there are no models", () => {
+  const model = { id: "tiny:q4_k_m", name: "tiny.gguf", file: "/m/tiny.gguf", size: 1e9, meta: { name: "Tiny", quant: "Q4_K_M", trainCtx: 4096 } };
+  const ls = cli(["ls", "--json"], `lib("models").discover = () => [${JSON.stringify(model)}];`);
+  assert.deepStrictEqual(JSON.parse(ls.stdout),
+    [{ id: "tiny:q4_k_m", name: "Tiny", file: "/m/tiny.gguf", sizeBytes: 1e9, quant: "Q4_K_M", contextLength: 4096, tokensPerSecond: null }]);
+  const none = `lib("models").discover = () => [];`;
+  assert.deepStrictEqual(JSON.parse(cli(["ls", "--json"], none).stdout), []);
+  for (const args of [["fit", "--json"], ["fit", "--run", "--json"]]) {
+    const r = JSON.parse(cli(args, none).stdout);
+    assert.deepStrictEqual([r.fits, r.measured], [[], []], args.join(" "));
+  }
+});

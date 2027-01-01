@@ -109,7 +109,7 @@ arcflare doctor
 | Command | What it does |
 | --- | --- |
 | `arcflare` | The menu: harness → model → context |
-| `arcflare ls` | List discovered GGUF models |
+| `arcflare ls` | List discovered GGUF models (`--json` for scripts) |
 | `arcflare pull <repo>[:Q]` | Download a GGUF from Hugging Face (resumable, checksummed; no llama.cpp needed) |
 | `arcflare run <model>` | Start the server and chat. `/clear` starts over, `/save` keeps the chat as Markdown, Ctrl-C stops a reply |
 | `arcflare run <model> "question"` | One answer, then exit. Reads piped text too: `git diff \| arcflare run <model> "review this"`. The model stays loaded for the next question; `arcflare stop` frees the memory |
@@ -128,12 +128,12 @@ arcflare doctor
 | `arcflare backend [kind]` | List or select a llama.cpp backend (vulkan/rocm/cuda) |
 | `arcflare memory [profile]` | `lean` \| `balanced` \| `max` |
 | `arcflare batch [size]` | Physical batch: prefill speed against VRAM |
-| `arcflare fit [model]` | What fits, and with `--run` what actually runs best |
+| `arcflare fit [model]` | What fits (`--json` for scripts), and with `--run` what actually runs best |
 | `arcflare gen` | 3D generation models (Hunyuan3D, TripoSR) and whether they are ready |
 | `arcflare gen setup <model>` | Install a generator (`--torch cuda\|cpu\|rocm`, `--torch-from <python>`, `--texture`) |
 | `arcflare gen 3d <image>` | Image → `.glb` mesh; `--prompt "…"` for text → mesh |
 | `arcflare gen tts "text"` | Text → `.wav` speech (Qwen3-TTS, Kokoro, Chatterbox, VoxCPM2, OuteTTS) |
-| `arcflare shop [search]` | Browse the model hub: what fits your GPU, and download it (`--fits`, `--cat`, `--json`, `show <model>`) |
+| `arcflare shop [search]` | Browse the model hub: what fits your GPU, and download it (`--fits`, `--cat`, `--json`, `show <model>`); the exit code is 1 when nothing matches |
 | `arcflare shop best` | Download the general model that suits this GPU (`--dry-run` only says which) |
 | `arcflare uninstall` | Remove ArcFlare and its files; lists everything first (`--dry-run`, `--models`, `--keep-cli`) |
 | `arcflare rc` | Remote control: QR code, key and relay (`/rc` inside a session; `arcflare rc qr` for just the code) |

@@ -114,6 +114,10 @@ test("ls lists the same models, and writes the same metadata.json", { skip }, as
   await same(["models"], { extra: { LLAMA_CACHE: path.join(home, "llamacpp") + path.sep + "." + path.sep, ARCFLARE_MODELS: "" } });
 });
 
+test("ls --json says the same", { skip }, async () => {
+  assert.ok(Array.isArray(JSON.parse((await same(["ls", "--json"])).out)));
+});
+
 test("ls into a pipe that closes early ends quietly", { skip: skip || (process.platform === "win32" && "needs sh") }, async () => {
   const { out, err } = await run("sh", ["-c", '{ "$0" ls; echo "code $?" >&2; } | true', RUST], { FORCE_COLOR: "1" });
   assert.strictEqual(out, "");

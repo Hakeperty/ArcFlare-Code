@@ -852,6 +852,7 @@ const HELP_GROUPS = [
 
 // What `arcflare <command> --help` adds to the command's rows above: [option, what it does].
 const HELP_OPTIONS = {
+  ls: [["--json", "the list as JSON"]],
   store: [["skills add|show|rm <name>", "add (or: add all), read or remove a skill"], ["mcp add <name> [arguments]", "add an MCP server (rm <name>: remove it)"],
     ["--yes", "add an MCP server without the question"], ["--refresh", "fetch the catalogue again"]],
   shop: [["show <model>", "one model in full"], ["--fits", "only what fits the free GPU memory"], ["--cat <category>", "chat, code, reasoning, vision, audio, image, video, 3d or embedding"],
@@ -2421,9 +2422,16 @@ async function main() {
   switch (cmd) {
     case "ls":
     case "list":
-    case "models":
-      listModels(models.discover({ meta: true }));
+    case "models": {
+      const all = models.discover({ meta: true });
+      if (!argv.includes("--json")) { listModels(all); return; }
+      const measured = fit.load().rows;
+      console.log(JSON.stringify(all.map((m) => {
+        const meta = m.meta || {}, gen = (measured[m.id] || {}).gen;
+        return { id: m.id, name: displayName(m), file: m.file, sizeBytes: m.size, quant: meta.quant || null, contextLength: meta.trainCtx || null, tokensPerSecond: (gen && gen.tokPerSec) || null };
+      }), null, 2));
       return;
+    }
 
     case "ps":
     case "status": {
@@ -2753,9 +2761,9 @@ async function main() {
         return;
       }
       const all = models.discover({ meta: true });
-      if (!all.length) { listModels(all); return; }
-
       const wantJson = argv.includes("--json");
+      if (!all.length && !wantJson) { listModels(all); return; }
+
       const quick = argv.includes("--quick");
       const probes = !argv.includes("--no-probes");
       const run = argv.includes("--run") || argv.includes("-r");
@@ -2768,7 +2776,7 @@ async function main() {
       if (want && !one) die(`no model matching "${want}"`);
       const targets = one ? [one] : all;
 
-      if (!run) {
+      if (!run || !all.length) {
         // Report against memory as it is *now*, with our own server included in
         // whatever is using it — stopping someone's loaded model to print a
         // table would be a rude way to answer a question about arithmetic.
