@@ -12,7 +12,7 @@ const HOUR = 3600000;
 const ago = (h) => new Date(Date.now() - h * HOUR).toISOString();
 
 /** A GitHub with issue #7 by the owner and pull request #8. Everything that is sent is kept, with who sent it. */
-function hub({ comments = [], issues = [], pulls = [], head = { ref: "fix", repo: { full_name: "o/r" } } } = {}) {
+function hub({ text = "/arc after 2 hours\nIt must open.", comments = [], issues = [], pulls = [], head = { ref: "fix", repo: { full_name: "o/r" } } } = {}) {
   const sent = [];
   const as = (who) => async (url, body) => {
     const p = decodeURIComponent(url.split("?")[0]);
@@ -23,7 +23,7 @@ function hub({ comments = [], issues = [], pulls = [], head = { ref: "fix", repo
     if (p === "/repos/o/r/issues/comments") return { data: comments };
     if (p === "/repos/o/r/issues") return { data: issues };
     if (p === "/repos/o/r/pulls") return { data: pulls };
-    if (p === "/repos/o/r/issues/7") return { data: { title: "Add a door", body: "/arc after 2 hours\nIt must open.", user: ME } };
+    if (p === "/repos/o/r/issues/7") return { data: { title: "Add a door", body: text, user: ME } };
     if (p === "/repos/o/r/issues/8") return { data: { title: "Half a door", body: "", user: ME, pull_request: {} } };
     if (p === "/repos/o/r/pulls/8") return { data: { mergeable: true, state: "open", changed_files: 0, head, base: { ref: "main" } } };
     if (p === "/repos/o/r/pulls/8/files") return { data: [] };
@@ -129,6 +129,9 @@ test("standby: a due issue is worked on, once per look, and a repeated one is no
   assert.equal(prs.length, 1);
   assert.ok(done.prompt.includes("owner says") && !done.prompt.includes("stranger says"), "nobody read what strangers wrote");
   assert.match(prs[0].body.body, /^For #7\./);
+  const early = hub({ text: "/arc every 1 hour", comments: [comment("/arc do", 7)] });
+  await github.round(setup(early, done([{ path: "a", content: Buffer.from("a") }])));
+  assert.match(early.sent.find((s) => s.path.endsWith("/pulls")).body.body, /^For #7\./, "also when the owner starts it early");
 });
 
 test("github work: only plain files inside the folder are sent, never a workflow, a git folder or what a link leads to", (t) => {
