@@ -3346,6 +3346,8 @@ async function main() {
 // Guarded so the tests can require this file for its pure helpers without
 // the CLI running itself on import.
 if (require.main === module) {
+  // `arcflare shop --json | head` closes the pipe early. That is not an error.
+  process.stdout.on("error", (e) => { if (e.code !== "EPIPE") throw e; process.exit(); });
   main().catch((e) => die(e && e.stack ? e.stack : String(e)));
 }
 
