@@ -1501,7 +1501,7 @@ async function genCommand(cfg, argv) {
     spin.stop(`${c.green(ui.sym.ok)} ${r.file}`);
     console.log(`  ${c.dim(`${r.seconds.toFixed(1)}s ${ui.sym.dot} ${r.width}x${r.height} at ${r.fps} fps ${ui.sym.dot} ${ui.fmtBytes(r.bytes)} ${ui.sym.dot} ${r.plan.style} style ${ui.sym.dot} made in ${((Date.now() - t0) / 1000).toFixed(0)}s`)}`);
     if (r.plan.title) console.log(`  title: ${r.plan.title}`);
-    for (const p of r.pieces) console.log(`  ${p.at.toFixed(1).padStart(6)}s  ${path.basename(p.shot.clip.file)} ${c.dim(`from ${p.from.toFixed(1)}s for ${p.secs.toFixed(1)}s${p.speed !== 1 ? ` at ${p.speed}x` : ""}`)}${p.caption ? `  "${p.caption}"` : ""}`);
+    for (const p of r.pieces) console.log(`  ${p.at.toFixed(1).padStart(6)}s  ${path.basename(p.shot.clip.file)} ${c.dim(`from ${p.from.toFixed(1)}s for ${p.secs.toFixed(1)}s${p.speed !== 1 ? ` at ${p.speed}x` : ""}`)}${p.caption ? `  "${p.caption}"` : ""}${p.shot.seen ? `  ${c.dim(p.shot.seen.length > 70 ? p.shot.seen.slice(0, 67) + "..." : p.shot.seen)}` : ""}`);
     if (r.found > r.shots) console.log(`  ${c.dim(`the clips have ${r.found} shots; the model chose from the ${r.shots} longest`)}`);
     if (r.noText) console.log(`  ${c.red("!")} ${c.dim("your ffmpeg has no drawtext filter, so the title and captions are left out")}`);
     console.log(`  ${c.dim("your clips are not changed")}`);
