@@ -231,7 +231,7 @@ from types import SimpleNamespace as N
 c = livecall.Call.__new__(livecall.Call)
 c.sure, text = c.SURE, [""]
 c.wire, c.talk = N(send=lambda *a: None), []
-c.sp = N(hear=lambda samples: text[0])
+c.sp = N(hear=lambda samples: (text[0], None))
 c.pl = N(nod=lambda t: False, pause=lambda: None, new_turn=lambda: (1, []), paused=True)
 c.speak = lambda *a: None
 c.ask = lambda **k: iter([])
@@ -242,6 +242,35 @@ c.heard(None)
 assert c.sure == c.SUREST - 4
 for _ in range(20): c.heard(None)
 assert c.sure == c.SURE
+`, path.join(__dirname, "..", "lib", "hub")], { encoding: "utf8" });
+  assert.strictEqual(r.status, 0, r.stderr);
+});
+
+test("two recognisers hear each sentence, and the model gets both versions when they differ", { skip: spawnSync("python3", ["-V"]).status !== 0 }, () => {
+  const r = spawnSync("python3", ["-B", "-c", `
+import sys, types, json
+sys.modules["numpy"] = types.ModuleType("numpy"); sys.path.insert(0, sys.argv[1])
+import livecall
+from types import SimpleNamespace as N
+def ear(text): return N(create_stream=lambda: N(accept_waveform=lambda *a: None, result=N(text=text)), decode_stream=lambda s: None)
+def hear(a, b):
+    s = livecall.Speech.__new__(livecall.Speech)
+    s.asr, s.asr2 = ear(a), b and ear(b)
+    return s.hear(None)
+assert hear("Ask QN4.", "Ask Quinn four.") == ("Ask Qwen4.", "Ask Quinn four.")
+assert hear("Yes, do it", "yes do it.") == ("Yes, do it", None), "the same words"
+assert hear("", "I think that is the way it is.") == ("", None), "the second one alone is not believed: it hears words in noise"
+assert hear("Hello.", None) == ("Hello.", None), "set up before there were two"
+c = livecall.Call.__new__(livecall.Call)
+sent = []
+c.wire, c.talk, c.cfg, c.seen = N(send=lambda *a: sent.append(a)), [], {"brain": "http://x", "say": "Hi."}, []
+c.note("agent", "Hi."); c.note("user", "Keep the text.", "Keep the tests.")
+assert sent[1] == ("t", {"who": "user", "text": "Keep the text.", "also": "Keep the tests."}), sent
+def asked(r, timeout): raise KeyError(json.loads(r.data)["messages"][-1]["content"])
+livecall.urllib.request.urlopen = asked
+try: list(c.ask())
+except KeyError as e: assert e.args[0] == "Keep the text. (or: Keep the tests.)", e
+else: assert False
 `, path.join(__dirname, "..", "lib", "hub")], { encoding: "utf8" });
   assert.strictEqual(r.status, 0, r.stderr);
 });

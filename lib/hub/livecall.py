@@ -38,6 +38,7 @@ HANG = "[hang up]"
 RULES = """You are on a phone call with the owner of this computer. %s called %s. Everything you write is read out loud.
 Talk like a person on the phone: one to three short sentences, no lists, no markdown, no symbols, no emojis. Ask one thing at a time.
 Their words come from speech recognition and can be wrong, above all names: if something important is unclear, ask. When you hear a name that you do not know, say which one you think they mean, and ask.
+Behind their words, (or: ...) is how a second recogniser heard the same sentence. Take what makes more sense, or the best parts of both, and answer that without a word about it. Ask when the two mean different things and neither is clearly right.
 Answer general questions from what you know. About ArcFlare, this computer and the owner's work you know only what is written below: if it is not there, say that you do not know.
 Search only for what changes, such as news, weather, prices and results, or when they ask you to look something up. Never search for what stays the same, such as capitals, science or history, and never for ArcFlare, its next version or the owner's tasks: the web does not know them.
 To search, write only [search: a few words] and nothing else, for example [search: weather Oslo]. Leave the year out unless they said one. You then get what was found. You can do nothing else on the computer: never claim that you did something, or offer it, except what the text below says that you can do after the call.
@@ -113,6 +114,10 @@ class Wire:
         return chr(h[0]), self.i.read(struct.unpack(">I", h[1:])[0])
 
 
+def plain(text):
+    return re.findall(r"\w+", text.lower().replace("'", ""))
+
+
 class Speech:
     def __init__(self, models, threads):
         import sherpa_onnx as so
@@ -124,6 +129,10 @@ class Speech:
                                                         # right instead of 15, and none heard where there was none. At 4.0 "the ark" became "the Arc".
                                                         decoding_method="modified_beam_search", hotwords_file=os.path.join(os.path.dirname(os.path.abspath(__file__)), "call-names.txt"),
                                                         hotwords_score=3.0, modeling_unit="bpe", bpe_vocab=p + "bpe.vocab")
+        # A second recogniser hears the same words, at the same time. Where they differ, the model takes what makes sense.
+        c = os.path.join(models, "sherpa-onnx-nemo-canary-180m-flash-en-es-de-fr-int8", "")
+        self.asr2 = so.OfflineRecognizer.from_nemo_canary(encoder=c + "encoder.int8.onnx", decoder=c + "decoder.int8.onnx", tokens=c + "tokens.txt",
+                                                          num_threads=2, src_lang="en", tgt_lang="en") if os.path.exists(c + "tokens.txt") else None     # set up before 1.17.0
         self.tts = so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(num_threads=threads, pocket=so.OfflineTtsPocketModelConfig(
             lm_flow=q + "lm_flow.int8.onnx", lm_main=q + "lm_main.int8.onnx", encoder=q + "encoder.onnx", decoder=q + "decoder.int8.onnx",
             text_conditioner=q + "text_conditioner.onnx", vocab_json=q + "vocab.json", token_scores_json=q + "token_scores.json"))))
@@ -142,10 +151,22 @@ class Speech:
             self.ref.reference_audio, self.ref.reference_sample_rate, self.ref.num_steps = a.astype(np.float32) / 32768, w.getframerate(), 2
 
     def hear(self, samples):
-        s = self.asr.create_stream()
-        s.accept_waveform(MIC, samples)
-        self.asr.decode_stream(s)
-        return re.sub(r"\bQN(?=\d|\b)", "Qwen", s.result.text.strip())      # how it writes Qwen, also with the name as a hint
+        """What they said, and how the second recogniser heard it when that differs, or None."""
+        def by(asr):
+            s = asr.create_stream()
+            s.accept_waveform(MIC, samples)
+            asr.decode_stream(s)
+            return s.result.text.strip()
+        other = [None]
+        t = threading.Thread(target=lambda: other.__setitem__(0, by(self.asr2)), daemon=True) if self.asr2 else None
+        if t:
+            t.start()
+        text = re.sub(r"\bQN(?=\d|\b)", "Qwen", by(self.asr))      # how it writes Qwen, also with the name as a hint
+        if not re.search(r"\w", text):
+            return text, None       # the second one hears sentences in plain noise
+        if t:
+            t.join()
+        return text, other[0] if other[0] and plain(other[0]) != plain(text) else None
 
     def say(self, text, out):
         """Calls out(pcm) for each piece while the line is still being made; out returns False to stop."""
@@ -286,11 +307,11 @@ class Call:
                  + "\n\n" + self.cfg.get("facts", "") + ("\n\nWhat this call is about:\n" + about if about else "")},
                 {"role": "user", "content": "(They picked up the phone.)"}]
         for t in self.talk + ([{"who": "agent", "text": self.cfg["say"]}] if warm else []):
-            role = "assistant" if t["who"] == "agent" else "user"
+            role, said = "assistant" if t["who"] == "agent" else "user", t["text"] + (" (or: %s)" % t["also"] if t.get("also") else "")
             if msgs[-1]["role"] == role:
-                msgs[-1]["content"] += " " + t["text"]
+                msgs[-1]["content"] += " " + said
             else:
-                msgs.append({"role": role, "content": t["text"]})
+                msgs.append({"role": role, "content": said})
         if found:
             msgs[-1]["content"] += "\n\n(You searched the web. Answer from this in one to three short sentences, or say that it is not there.)\n" + found
         clip = None
@@ -389,8 +410,8 @@ class Call:
             log("the model did not answer:", e)
             return False
 
-    def note(self, who, text):
-        self.talk.append({"who": who, "text": text})
+    def note(self, who, text, also=None):
+        self.talk.append({"who": who, "text": text, **({"also": also} if also else {})})
         self.wire.send("t", self.talk[-1])
 
     def speak(self, turn, pieces):
@@ -422,7 +443,7 @@ class Call:
         self.wire.send("h", {"why": why})
 
     def heard(self, samples):
-        text = self.sp.hear(samples)
+        text, also = self.sp.hear(samples)
         if not re.search(r"\w", text) or self.pl.nod(text):
             self.wire.send("l", "a noise or a short word, the voice goes on")
             self.pl.paused = False      # where it stopped
@@ -434,7 +455,7 @@ class Call:
         turn, said = self.pl.new_turn()
         for s in said:
             self.note("agent", s)
-        self.note("user", text)
+        self.note("user", text, also)
         threading.Thread(target=self.speak, args=(turn, self.think()), daemon=True).start()
 
     def run(self):

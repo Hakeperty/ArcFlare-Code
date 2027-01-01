@@ -972,7 +972,7 @@ phone and the agents started from it can ring, notify or ask you without editing
 
 **Real calls.** `arcflare phone call "The tests fail on main, shall I look into it?"` rings the phone like any call, also
 when the app is closed and away from home, and the local model talks with you: answer, interrupt it, hang up. Set it up
-once with `arcflare phone call setup` (about 950 MB on disk: speech models that run on the processor, so the graphics card stays
+once with `arcflare phone call setup` (about 1.2 GB on disk: speech models that run on the processor, so the graphics card stays
 with your model; `--brain http://127.0.0.1:<port>/v1` uses another model server on this computer), restart the hub, then
 switch on **Calls from your computer** in the app under Tools. The phone button at the top of the app calls the computer. `--context <file>` tells the model what the call is about,
 `--urgent` also rings when calls are muted and outside the hours you set, `--json` prints what was said. The phone
