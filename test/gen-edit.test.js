@@ -48,6 +48,7 @@ test("a plan is checked: unknown and repeated shots go, numbers are kept in rang
   const p = E.readPlan("Here you go: " + answer({ style: "disco", shots: [...use(2, 9, 2), { shot: 1, seconds: -3, speed: 50, caption: "a\nb" }] }), shots, { shape: "tall" });
   assert.deepStrictEqual(p.shots.map((s) => [s.shot.id, s.seconds, s.speed, s.caption]), [[2, 0, 1, ""], [1, 0, 2, "a b"]]);
   assert.deepStrictEqual([p.style, p.shape], ["clean", "tall"]);
+  assert.deepStrictEqual(E.readPlan(answer({ leave_out: [1], shots: use(1, 2) }), shots).shots.map((s) => s.shot.id), [2], "a shot that does not fit stays out");
   assert.throws(() => E.readPlan(answer({ shots: use(9) }), shots), /no shot from the list/);
   assert.throws(() => E.readPlan("I cannot do that", shots), /not JSON/);
 });
@@ -59,6 +60,14 @@ test("the length is made to fit, whatever the model's sums were", () => {
   assert.ok(Math.abs(secs({}, { length: 25 }) - 25) < 0.01, "longer, from footage that was left out");
   assert.ok(Math.abs(secs({}, { length: 90 }) - 32) < 0.01, "never more than the footage");
   assert.ok(secs({}, { length: 2 }) <= 2.5, "shots are dropped when there is no room for all");
+});
+
+test("too many shots for the length are thinned out, and every clip keeps one", () => {
+  const other = { ...clip, file: "/v/b.mp4" };
+  const shots = [1, 2, 3, 4, 5, 6, 7].map((n) => shot(n, n * 10, n * 10 + 8)).concat(shot(8, 0, 8, { clip: other }));
+  const t = E.timeline(E.readPlan(answer({ style: "calm", length: 14, shots: use(1, 2, 3, 4, 5, 6, 7, 8) }), shots));
+  assert.deepStrictEqual(t.map((p) => p.shot.id), [1, 2, 3, 8]);
+  assert.ok(Math.abs(t.reduce((s, p) => s + p.secs, 0) - 14) < 0.01);
 });
 
 test("silent pauses are taken out of speech, and the rest stays in order", () => {
