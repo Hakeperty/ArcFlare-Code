@@ -980,6 +980,8 @@ does not ring while the model is busy, and a call ends after 15 minutes. It know
 is recent: the weather at MET Norway, the rest at DuckDuckGo (or your own `ARCFLARE_SEARCH_URL`) and, when that gives nothing, Wikipedia. When the model can see, **Camera on** in the call makes it a video call: the model
 gets the last seconds of what the camera shows with each thing you say (a short clip when `ffmpeg` is installed and
 something moves, otherwise one picture), and nothing of it is kept. A spoken yes never approves a command.
+Your own program can act on calls: what it writes to `~/.arcflare/hub/call-about.txt` is told to the model in every call, such as which tasks you can give, and each
+talk is in `~/.arcflare/hub/calls/<id>/transcript.json` when it ends. Speech recognition can be wrong, and someone else may hold your phone.
 Google's push service wakes the app and gets only an encrypted blob through arcflare.net; the talk goes encrypted between
 the phone and your computer. Needs Google Play services on the phone.
 

@@ -24,7 +24,7 @@ process.stdin.on("data", (d) => { b = Buffer.concat([b, d]);
   while (b.length >= 5 && b.length >= 5 + b.readUInt32BE(1)) { const t = String.fromCharCode(b[0]), n = b.readUInt32BE(1), m = b.subarray(5, 5 + n); b = b.subarray(5 + n);
     if (t === "c") { cfg = JSON.parse(m); if (cfg.say === "busy") return out("h", JSON.stringify({ why: "the model is busy or not running" })); if (cfg.say === "crash") { console.error("no such model"); process.exit(3); } out("r", ""); out("v", ""); }
     if (t === "v") out("a", "picture:" + m);
-    if (t === "g") { out("t", JSON.stringify({ who: "agent", text: cfg.say + "|" + cfg.context + "|" + cfg.brain })); out("s", JSON.stringify("Still there?")); out("a", "hello!"); }
+    if (t === "g") { out("t", JSON.stringify({ who: "agent", text: cfg.say + "|" + cfg.context + "|" + cfg.brain + (cfg.facts || "") })); out("s", JSON.stringify("Still there?")); out("a", "hello!"); }
     if (t === "a") { if (m.toString() === "bye!") out("h", JSON.stringify({ why: "the talk was finished" })); else { out("f", ""); out("a", m); } } } });`;
 
 async function setup(t, o = {}) {
@@ -129,6 +129,21 @@ test("decline, hang up, no answer and a lost connection each end the call with t
   assert.strictEqual(back.ws.readyState, WebSocket.OPEN, "it is not cut off after it came back");
   back.ws.close();
   assert.strictEqual((await ended(x.id)).why, "the connection to the phone was lost");
+});
+
+test("what call-about.txt says goes to the model in every call, and the talk says who called", async (t) => {
+  const { live, phone, d, ring, ended } = await setup(t);
+  fs.writeFileSync(path.join(d, "call-about.txt"), "You take tasks." + "x".repeat(9000));
+  for (const dialed of [false, true]) {
+    const url = dialed ? (live.dial("dev1"), live._where(live.call)[0]) : (await ring()).push.urls[0], id = live.call.id;
+    const c = connect(url, phone.key);
+    await c.open;
+    c.say("answer");
+    while (!live.calls.get(id).turns.length) await later(10);
+    c.say("end");
+    assert.match((await ended(id)).turns[0].text, /B\n\nYou take tasks\.x{5985}$/);
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(d, "calls", id, "transcript.json"), "utf8")).dialed, dialed);
+  }
 });
 
 test("the person calls the computer: no wake-up, the phone may answer before the model is there, and then it is told", async (t) => {
