@@ -30,6 +30,7 @@ test("clips and the prompt are told apart, and a bad request is refused at once"
   assert.deepStrictEqual(E.checkEdit({ words: ["x", path.join(dir, "*.mov"), path.join(dir, "Jane Doe", "*.mov")] }).clips, [b, c], "Windows shells leave * to the program");
   assert.throws(() => E.checkEdit({ words: ["x", path.join(dir, "*.webm")] }), /no such file/);
   assert.throws(() => E.checkEdit({ words: ["x", path.join(dir, "gone.mp4")] }), /no such file/);
+  assert.throws(() => E.checkEdit({ words: ["x", a, touch("photo.jpg")] }), /photo\.jpg is not a video/);
   assert.throws(() => E.checkEdit({ words: ["make it fast"] }), /give the clips/);
   assert.throws(() => E.checkEdit({ words: [a] }), /say what you want/);
   for (const [bad, why] of [[{ style: "nice" }, /Styles: clean/], [{ shape: "round" }, /Shapes: wide/], [{ length: "soon" }, /--length/], [{ music: "no.mp3" }, /no such music/], [{ out: "x.avi" }, /\.mp4/]]) {
