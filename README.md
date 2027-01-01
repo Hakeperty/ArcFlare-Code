@@ -846,6 +846,9 @@ repository in the [sandbox](#the-sandbox), so this needs Docker, or bubblewrap o
 It never changes a branch that exists, and it only merges with [`--merge`](#let-it-merge). On an issue it starts from the main branch, and on a pull
 request from that one's branch, for work that somebody left half done.
 
+While it works, one comment on the issue or pull request shows how long it has been busy, how many steps it took and the last one,
+updated every 30 seconds. So you can follow it from your phone. It names files, programs and sites, never a whole command or the model's text.
+
 **Standby** is for work that somebody else normally does, such as a cloud model that can run out of credits. Write an issue
 that begins with one of these lines, and the task below it:
 

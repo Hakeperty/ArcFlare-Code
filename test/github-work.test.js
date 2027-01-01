@@ -11,11 +11,12 @@ const BOT = { id: 9, login: "bot" };
 const HOUR = 3600000;
 const ago = (h) => new Date(Date.now() - h * HOUR).toISOString();
 
-/** A GitHub with issue #7 by the owner and pull request #8. Everything that is sent is kept, with who sent it. */
+/** A GitHub with issue #7 by the owner and pull request #8. Everything that is sent is kept, with who sent it; the comment about progress apart. */
 function hub({ text = "/arc after 2 hours\nIt must open.", comments = [], issues = [], pulls = [], head = { ref: "fix", repo: { full_name: "o/r" } } } = {}) {
-  const sent = [];
-  const as = (who) => async (url, body) => {
+  const sent = [], progress = [];
+  const as = (who) => async (url, body, { method } = {}) => {
     const p = decodeURIComponent(url.split("?")[0]);
+    if (method === "PATCH" || (body && /^\*\*Working on it/.test(body.body))) { progress.push({ who, path: p, body }); return { data: { id: 77 } }; }
     if (body) {
       sent.push({ who, path: p, body });
       return { data: p.endsWith("/pulls") ? { number: 12 } : { sha: `sha${sent.length}` } };
@@ -34,7 +35,7 @@ function hub({ text = "/arc after 2 hours\nIt must open.", comments = [], issues
     if (p === "/repos/o/r/git/trees/tree") return { data: { tree: [{ path: "run.sh", mode: "100755" }] } };
     throw new Error("unexpected " + p);
   };
-  return { api: as("owner"), bot: as("bot"), sent };
+  return { api: as("owner"), bot: as("bot"), sent, progress };
 }
 
 const comment = (body, number, more = {}) => ({ id: 1, body, user: ME, created_at: "2027-01-01T10:00:00Z", updated_at: "2027-01-01T10:00:00Z", issue_url: `https://api.github.com/repos/o/r/issues/${number}`, ...more });
@@ -69,6 +70,8 @@ test("github work: /arc do makes one commit in the owner's name on a new branch,
   assert.match(pr.body, /^Closes #7\./);
   assert.ok(!pr.body.includes("@claude"));
   assert.match(at("/issues/7/comments").body, /#12/);
+  assert.deepEqual(h.progress.map((p) => [p.who, p.path]), [["bot", "/repos/o/r/issues/7/comments"], ["bot", "/repos/o/r/issues/comments/77"]]);
+  assert.match(h.progress[1].body.body, /^\*\*Done\*\*/);
 });
 
 test("github work: on a pull request it builds on that branch and leaves the branch alone; one from a fork is refused", async () => {
@@ -151,4 +154,25 @@ test("github work: only plain files inside the folder are sent, never a workflow
   assert.deepEqual(files.map((f) => [f.path, f.content && f.content.toString()]), [["src/a.js", "a"], ["old.js", null]]);
   assert.deepEqual(left, bad);
   assert.throws(() => gw.collect(dir, "A\tx\n".repeat(201)), /201 files/);
+});
+
+test("github work: one comment shows the progress, without commands or what the model writes", async () => {
+  const sent = [];
+  const as = async (path, body, { method = "POST" } = {}) => { sent.push({ path, body: body.body, method }); return { data: { id: 5 } }; };
+  const s = await github.live(as, "o/r", 7, { model: "tiny", log() {}, every: 5 });
+  s.step("bash", { command: "cd /work && npm test --token=abc" });
+  await new Promise((r) => setTimeout(r, 40));
+  await s.end("Done");
+  const n = sent.length;
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(sent.length, n, "nothing after the end");
+  assert.deepEqual(sent.map((x) => `${x.method} ${x.path}`).filter((x, i, all) => all.indexOf(x) === i), ["POST /repos/o/r/issues/7/comments", "PATCH /repos/o/r/issues/comments/5"]);
+  assert.match(sent[1].body, /^\*\*Working on it\*\*[^]*1 steps\. Last: runs `npm`\./);
+  assert.match(sent.at(-1).body, /^\*\*Done\*\*/);
+  assert.ok(!JSON.stringify(sent).includes("abc"));
+  assert.equal(github.doing("edit_file", { path: "lib/a.js`@x" }), "edit_file `lib/a.jsx`");
+  assert.equal(github.doing("bash", { command: "KEY=abc node x" }), "runs a command");
+  assert.equal(github.doing("browser_open", { url: "https://a.com/x?key=abc" }), "reads a page on a.com");
+  const quiet = await github.live(async () => { throw new Error("no"); }, "o/r", 7, { model: "tiny", log() {} });
+  quiet.step("bash"); await quiet.end("Done");
 });
