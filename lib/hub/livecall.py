@@ -37,7 +37,7 @@ NODS = set("a ah alright aha cool fine good great hello hey hi hm hmm huh i mhm 
 HANG = "[hang up]"
 RULES = """You are on a phone call with the owner of this computer. %s called %s. Everything you write is read out loud.
 Talk like a person on the phone: one to three short sentences, no lists, no markdown, no symbols, no emojis. Ask one thing at a time.
-Their words come from speech recognition and can be wrong: if something important is unclear, ask.
+Their words come from speech recognition and can be wrong, above all names: if something important is unclear, ask. When you hear a name that you do not know, say which one you think they mean, and ask.
 Answer general questions from what you know. About ArcFlare, this computer and the owner's work you know only what is written below: if it is not there, say that you do not know.
 Search only for what changes, such as news, weather, prices and results, or when they ask you to look something up. Never search for what stays the same, such as capitals, science or history, and never for ArcFlare.
 To search, write only [search: a few words] and nothing else, for example [search: weather Oslo]. Leave the year out unless they said one. You then get what was found. You can do nothing else on the computer: never claim that you did something, or offer it, except what the text below says that you can do after the call.
@@ -119,7 +119,11 @@ class Speech:
         p = os.path.join(models, "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8", "")
         q = os.path.join(models, "sherpa-onnx-pocket-tts-int8-2026-01-26", "")
         self.asr = so.OfflineRecognizer.from_transducer(p + "encoder.int8.onnx", p + "decoder.int8.onnx", p + "joiner.int8.onnx",
-                                                        p + "tokens.txt", num_threads=threads, model_type="nemo_transducer")
+                                                        p + "tokens.txt", num_threads=threads, model_type="nemo_transducer",
+                                                        # Our own names, which it does not know. Tried with made speech, two thirds of it in noise: 24 of 30 names
+                                                        # right instead of 15, and none heard where there was none. At 4.0 "the ark" became "the Arc".
+                                                        decoding_method="modified_beam_search", hotwords_file=os.path.join(os.path.dirname(os.path.abspath(__file__)), "call-names.txt"),
+                                                        hotwords_score=3.0, modeling_unit="bpe", bpe_vocab=p + "bpe.vocab")
         self.tts = so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(num_threads=threads, pocket=so.OfflineTtsPocketModelConfig(
             lm_flow=q + "lm_flow.int8.onnx", lm_main=q + "lm_main.int8.onnx", encoder=q + "encoder.onnx", decoder=q + "decoder.int8.onnx",
             text_conditioner=q + "text_conditioner.onnx", vocab_json=q + "vocab.json", token_scores_json=q + "token_scores.json"))))
