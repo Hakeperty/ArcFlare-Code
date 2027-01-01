@@ -249,3 +249,13 @@ test("steer: a pause keeps what is asked meanwhile, and only the owner ends it",
   assert.match(said[0], /^Paused/);
   assert.equal(said[1], "Going on.");
 });
+
+test("steer: a stop before the model begins says so, and \"tell me\" with no task running is a question", async () => {
+  const h = hub({ comments: [comment("/arc do paint the door", 7)] });
+  await github.round(setup(h, async ({ steer }) => { steer.stopped = true; throw new Error("the owner stopped it"); }));
+  assert.match(h.sent.map((s) => s.body.body).join(), /you stopped it/);
+  const q = hub({ comments: [comment("/arc tell me why it is slow", 7)] });
+  const asked = [];
+  await github.round({ ...setup(q, async () => assert.fail("no work")), ask: async (...a) => { asked.push(JSON.stringify(a)); return "Because."; } });
+  assert.match(asked.join(), /tell me why it is slow/);
+});
