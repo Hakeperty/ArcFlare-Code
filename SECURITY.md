@@ -91,6 +91,8 @@ What it does not do:
 
 - **The list of sites is the boundary, the questions about buttons are not.** A command can send data to any site you
   allowed without a question. Allow a site only if the model may also send it what is in `--folder`.
+- **Everything in `--folder` can be read,** hidden files in it too, such as `.env` or a `.ssh` inside it. Only the folder you
+  name is checked, not what it holds. The start of a session names the hidden items at its top.
 - Allowing a site allows its subdomains. On shared hosts (`github.com`, say) that includes other people's pages.
 - Typing into a page is not asked about, but some pages send what is typed before you press anything.
 - Chromium's own sandbox is off in the container, so a page that breaks out of the browser is in the container, and what
