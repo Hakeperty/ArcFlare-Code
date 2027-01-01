@@ -779,6 +779,7 @@ const HELP_GROUPS = [
   ["agent & harnesses", [
     ["arcflare agent", "[model]", "coding agent: tools, MCP, skills"],
     ["arcflare agent", "--resume", "pick up a saved session (--continue: the latest)"],
+    ["arcflare sandbox", "[model] -p \"task\"", "a model with a browser and a shell in a closed container; needs Docker"],
     ["arcflare skills", "[on|off <name>]", "list agent skills, or switch one on or off"],
     ["arcflare use", "<harness> [m]", "configure + launch (--no-launch, --yolo, --ask)"],
     ["arcflare harness update", "[id]", "update Codex, OpenCode, Hermes, DeepSeek agents, Claude Code"],
@@ -2836,6 +2837,32 @@ async function main() {
           return { desktop: sw.desktop, web: sw.web };
         })(),
       });
+      return;
+    }
+
+    case "sandbox": {
+      const value = (name) => { const i = argv.indexOf(name); if (i < 0) return null; const v = argv[i + 1]; if (!v || v.startsWith("-")) die(`${name} needs a value`); argv.splice(i, 2); return v; };
+      const pAt = argv.indexOf("-p");
+      const prompt = pAt > 0 ? argv.splice(pAt).slice(1).join(" ") : null;
+      const allow = (value("--allow") || "").split(",").map((x) => x.trim()).filter(Boolean);
+      const folder = value("--folder");
+      const fresh = argv.includes("--rebuild");
+      if (!prompt && !process.stdin.isTTY && !fresh) die('say what to do: arcflare sandbox [model] -p "task"');
+      const sandbox = require("../lib/sandbox");
+      let ready;
+      try { ready = sandbox.prepare({ allow, folder, fresh }); } catch (e) { die(e.message); }
+      if (fresh && !prompt) { console.log(`  ${c.green(ui.sym.ok)} sandbox rebuilt`); return; }
+      const sel = pickModel(models.discover({ meta: true }), argv, cfg.lastModel);
+      if (sel.error) die(sel.error);
+      if (!sel.model) die("no models found");
+      const { best } = contextChoices(sel.model, await planningBudget(cfg));
+      const prep = await prepareModel(cfg, sel.model, best.ctx, best.cacheType);
+      if (prep.failed) die("could not load the model");
+      const r = await sandbox.start({
+        ready, prompt, port: prep.port, model: prep.servedId, nCtx: prep.ctx,
+        sampling: (models.loadMeta(sel.model) || {}).sampling || {},
+      }).catch((e) => die(e.message));
+      if (!r.ok) process.exitCode = 1;
       return;
     }
 

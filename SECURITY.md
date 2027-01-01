@@ -3,7 +3,8 @@
 ArcFlare is a local execution environment for AI tools. It runs a model, and
 that model can run commands, start MCP servers, read and write files and, with
 the machine server, operate your desktop, all **with your privileges**. That is
-what it is for. It is not a sandbox, and nothing below turns it into one.
+what it is for. It is not a sandbox, and nothing below turns it into one. The
+exception is `arcflare sandbox`, which has [its own section](#the-sandbox).
 
 This page says what is gated, how, and what isn't, so you can decide where to
 run it.
@@ -70,12 +71,37 @@ update offline from a copy you reviewed (`--from`).
 single grant to your user. `arcflare mcp logout <server>` or `--all` deletes
 them. They are refreshable credentials. Treat that file like an SSH key.
 
+## The sandbox
+
+`arcflare sandbox` (`lib/sandbox/`) runs a model's tools in a Docker container. The model and ArcFlare stay outside; what
+the model writes is treated as hostile. The limits do not depend on the model:
+
+- **No network.** The container is started with `--network none`. Its only way out is a pipe to ArcFlare, which opens each
+  connection itself: to sites you allowed, on ports 80 and 443, and never to an address on your computer or network.
+- **None of your files.** Only a new, empty work folder is writable. `--folder` is mounted to read only, and a folder that
+  holds your home folder is refused.
+- **No keys and no rights.** Your environment is not passed on. All capabilities are dropped, and processes and memory are
+  limited.
+
+What it does not do:
+
+- **The list of sites is the boundary, the questions about buttons are not.** A command can send data to any site you
+  allowed without a question. Allow a site only if the model may also send it what is in `--folder`.
+- Allowing a site allows its subdomains. On shared hosts (`github.com`, say) that includes other people's pages.
+- ArcFlare checks the name a connection is opened for and dials that site's own address. What goes through it is encrypted
+  and is not looked at. Many sites share the servers of a large host such as Cloudflare, and a hostile command could use a
+  connection to an allowed site to reach another site on the same servers, if that host permits it.
+- Typing into a page is not asked about, but some pages send what is typed before you press anything.
+- Chromium's own sandbox is off in the container, so a page that breaks out of the browser is in the container, and what
+  holds it there is Docker and the Linux kernel.
+- Results are made by a model that may have read hostile pages. Look at a script before you run it on your computer.
+
 ## Recommendations
 
 - Run auto mode only on code you trust. On anything else, approve each tool.
 - Read a repo's `.mcp.json` before trusting it, and look at the "sends …" lines.
 - Don't keep secrets you don't need in the environment you start ArcFlare from.
-- For real isolation, run ArcFlare (or the harness) in a container, a VM, or a
+- For real isolation, use `arcflare sandbox`, or run ArcFlare (or the harness) in a container, a VM, or a
   separate user account. Nothing inside the process is a substitute.
 - Leave the machine server off unless a harness needs it, and prefer
   `--no-open` when it doesn't need the desktop.

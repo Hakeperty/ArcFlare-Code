@@ -115,6 +115,7 @@ arcflare doctor
 | `arcflare run <model> "question"` | One answer, then exit. Reads piped text too: `git diff \| arcflare run <model> "review this"`. The model stays loaded for the next question; `arcflare stop` frees the memory |
 | `arcflare agent [model]` | Coding agent: tools, MCP, skills |
 | `arcflare agent --continue` / `--resume [id]` | Pick up the latest saved session, or choose one |
+| `arcflare sandbox [model] -p "task"` | A model with a browser and a shell in a closed container (needs Docker) |
 | `arcflare mcp` | Run the machine server on stdio (for any MCP client) |
 | `arcflare mcp --install` | Register it in `~/.arcflare/mcp.json` |
 | `arcflare use <harness> [model]` | Configure and launch a harness |
@@ -748,6 +749,35 @@ processes, drive the desktop and smoke-test what it builds without any
 configuration. Its twenty-six
 tools cost 498 tokens of index instead of 3,106 of schemas, and `--no-machine`
 or `ARCFLARE_NO_MACHINE=1` turns it off.
+
+## The sandbox
+
+```
+arcflare sandbox -p "Read /input/sales.csv, add up the amounts and write total.txt" --folder ./sales
+```
+
+`arcflare sandbox` lets a local model do a task with a browser, a shell, Python, Node and git, in a container instead of on
+your computer. The idea is NVIDIA's [NOCA](https://github.com/NVIDIA/NOCA), an agent whose limits are kept outside the
+model; no code of it is used.
+
+**Inside, it is never asked about.** The container has no network card, none of your files and no keys, so the model runs
+commands, writes files and uses its own pages without asking.
+
+**You are asked when something reaches outside:** the first time it wants a website, and before it presses a button or
+sends a form on one. A link and typing without sending are not asked about. With no terminal to ask in, the answer is no.
+
+| Option | What it does |
+| --- | --- |
+| `-p "task"` | The task. Without it you type it; after an answer you can go on with the next |
+| `--folder <dir>` | Let it read a folder of yours, as `/input`. It cannot change it |
+| `--allow a.com,b.org` | Sites (and their subdomains) it may reach without asking |
+| `--rebuild` | Build the container again, with today's Chromium and Debian |
+
+What it makes is in `~/.arcflare/sandbox/<date>-<id>`. The container is deleted when you leave. Ctrl+C stops the model.
+
+It needs [Docker](https://docs.docker.com/get-started/get-docker/) on Windows, macOS or Linux. The first start builds the
+container from Docker Hub and Debian. It works with pages as text: it does not see pictures or control a desktop yet.
+What it protects against, and what not, is in [SECURITY.md](SECURITY.md).
 
 ## The machine server
 
