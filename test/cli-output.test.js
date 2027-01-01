@@ -113,3 +113,14 @@ test("ls --json and fit --json print only JSON, also when there are no models", 
     assert.deepStrictEqual([r.fits, r.measured], [[], []], args.join(" "));
   }
 });
+
+test("a search that finds nothing exits 1, and one that finds something exits 0", () => {
+  for (const args of [["shop"], ["store"], ["store", "skills"], ["store", "mcp"]]) {
+    assert.strictEqual(cli([...args, "zzz-nothing"]).status, 1, args.join(" "));
+    assert.strictEqual(cli(args).status, 0, args.join(" "));
+  }
+  const json = cli(["shop", "zzz-nothing", "--json"]);
+  assert.strictEqual(json.status, 1);
+  assert.deepStrictEqual(JSON.parse(json.stdout), []);
+  assert.strictEqual(cli(["shop", "qwen", "--json"]).status, 0);
+});

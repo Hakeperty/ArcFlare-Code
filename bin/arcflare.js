@@ -2112,7 +2112,7 @@ async function storeCommand(cfg, argv) {
     console.log(ui.section("store · skills", `${found.length} of ${data.skills.length}`));
     console.log(`  ${from}\n`);
     for (const s of found) console.log(`  ${skillRow(s)}`);
-    if (!found.length) console.log(`  ${c.dim("nothing matched")}`);
+    if (!found.length) { console.log(`  ${c.dim("nothing matched")}`); process.exitCode = 1; }
     console.log(`\n  ${c.dim("arcflare store skills add <name> · add all · show <name> · rm <name>")}`);
     console.log(`  ${c.dim("A skill is instructions the agent loads when a task calls for it. They go in ~/.arcflare/skills.")}\n`);
     return;
@@ -2139,7 +2139,7 @@ async function storeCommand(cfg, argv) {
     console.log(ui.section("store · mcp servers", `${found.length} of ${data.mcp.length}`));
     console.log(`  ${from}\n`);
     for (const m of found) console.log(`  ${mcpRow(m)}`);
-    if (!found.length) console.log(`  ${c.dim("nothing matched")}`);
+    if (!found.length) { console.log(`  ${c.dim("nothing matched")}`); process.exitCode = 1; }
     console.log(`\n  ${c.dim("arcflare store mcp add <name> [arguments] · rm <name>")}`);
     console.log(`  ${c.dim("An MCP server gives the agent tools. ArcFlare's own are part of this program; the others are run with npx or uvx.")}\n`);
     return;
@@ -2149,6 +2149,7 @@ async function storeCommand(cfg, argv) {
   if (!process.stdin.isTTY || !process.stdout.isTTY || words.length) {
     const q = words.join(" ");
     const skills = store.search(data.skills, q), mcp = store.search(data.mcp, q);
+    if (!skills.length && !mcp.length) process.exitCode = 1;
     console.log("");
     console.log(ui.section("arcflare store", q ? `matching "${q}"` : "skills · mcp servers · models"));
     console.log(`  ${from}\n`);
@@ -2272,7 +2273,9 @@ async function shopCommand(cfg, argv) {
   const words = rest.filter((a, i) => !a.startsWith("-") && rest[i - 1] !== "--cat" && a !== "show");
 
   if (rest.includes("--json")) {
-    process.stdout.write(JSON.stringify(words.length ? hub.search(list, words.join(" ")) : list, null, 2) + "\n");
+    const found = words.length ? hub.search(list, words.join(" ")) : list;
+    process.stdout.write(JSON.stringify(found, null, 2) + "\n");
+    if (!found.length) process.exitCode = 1;
     return;
   }
 
@@ -2297,7 +2300,7 @@ async function shopCommand(cfg, argv) {
       console.log(`  ${c.dim(`${"model".padEnd(24)} ${"category".padEnd(10)} ${"size".padEnd(10)} ${"vram".padEnd(9)} here`)}`);
     }
     for (const m of found) console.log(`  ${shopLine(m, freeGb)}`);
-    if (!found.length) console.log(`  ${c.dim("nothing matched — try fewer words, or arcflare shop with no arguments")}`);
+    if (!found.length) { console.log(`  ${c.dim("nothing matched — try fewer words, or arcflare shop with no arguments")}`); process.exitCode = 1; }
     console.log(`\n  ${c.dim("arcflare shop show <model> · --fits · --cat code · --refresh")}\n`);
     return;
   }
