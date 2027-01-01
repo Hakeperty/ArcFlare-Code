@@ -42,9 +42,10 @@ fn best_context(m: &Model, budget: f64) -> (u64, &'static str) {
 }
 
 /// models.ini: the settings llama-server loads this model with.
-fn settings(cfg: &Value, m: &Model, ctx: u64, cache: &str, batch: u64, gpu_layers: &str) -> String {
+fn settings(cfg: &Value, m: &Model, ctx: u64, cache: &str, batch: Option<u64>, gpu_layers: &str, stream: bool) -> String {
     let mut out = format!("version = 1\n\n[*]\nn-gpu-layers = 99\nflash-attn = on\n\n[{}]\nmodel = {}\nc = {ctx}\ncache-type-k = {cache}\n\
-        cache-type-v = {cache}\nn-gpu-layers = {gpu_layers}\nflash-attn = on\nparallel = 1\nub = {batch}\nb = {}\njinja = true\n", m.id, m.file.display(), batch.max(2048));
+        cache-type-v = {cache}\nn-gpu-layers = {gpu_layers}\nflash-attn = on\nparallel = 1\n{}jinja = true\n{}", m.id, m.file.display(),
+        batch.map_or(String::new(), |b| format!("ub = {b}\nb = {}\n", b.max(2048))), if stream { "moe-cache-fit = true\n" } else { "" });
     if let Some(p) = &m.mmproj { out += &format!("mmproj = {}\n", p.display()); }
     if let Some(p) = &m.mtp { out += &format!("model-draft = {}\nspec-type = draft-mtp\n", p.display()); }
     else if m.meta["nextnLayers"].as_f64().is_some_and(|n| n > 0.0) { out += "spec-type = draft-mtp\n"; }
@@ -74,27 +75,40 @@ fn warm_up(port: u16, id: &str) -> Result<(), String> {
     Err(reason.map_or(why.clone(), |(_, r)| format!("{why} ({r})")))
 }
 
+/// Where the model went: all on the card, part on the processor (and whether a newer llama.cpp could stream it), or streamed.
+pub enum How { Card, Cpu { old_engine: bool }, Streamed }
+
 /// How loading goes. A failure is not among them: that is what load gives back.
-pub enum Step { Loading(u64), Loaded(u64, bool), SmallerBatch, LessContext(u64), OnCpu }
+pub enum Step { Loading(u64), Loaded(u64, How), NoStream, SmallerBatch, LessContext(u64), OnCpu }
 
 /// Loads the model with as much context as fits, and gives back the name it is served under and its context.
 /// Free memory is an estimate, so this tries: first a smaller batch, then half the context, then part of the
-/// model on the processor.
+/// model on the processor. A mixture-of-experts model whose weights are too big is streamed instead, when llama.cpp can.
 pub fn load(cfg: &Value, exe: &Path, m: &Model, on: &mut dyn FnMut(Step)) -> Result<(String, u64), Down> {
     let port = engine::port(cfg);
     // What ArcFlare's own server holds is about to be free.
     if engine::healthy(port) { engine::stop_and_wait(); std::thread::sleep(Duration::from_millis(1200)); }
-    let (mut ctx, cache) = best_context(m, backend::free_bytes(cfg));
+    let (free, card) = backend::free_bytes(cfg);
+    let (mut ctx, cache) = best_context(m, free);
+    // As streaming() in lib/serve.js.
+    let too_big = cfg["stream"] != "off" && m.meta["expertCount"].as_f64().is_some_and(|n| n > 0.0) && card.is_some_and(|free| m.size as f64 > free - 1.5e9);
+    let mut stream = too_big && backend::says(exe, "--help", "--moe-cache-fit");
+    let old_engine = too_big && !stream;
     let ubatch = cfg["ubatch"].as_f64().or_else(|| cfg["ubatch"].as_str()?.trim().parse().ok());
+    let chosen = !cfg["ubatch"].is_null();
     let mut batch = ubatch.filter(|n| n.is_finite() && *n >= 64.0).map_or(2048, |n| n as u64);
     let mut gpu_layers = "99";
     loop {
-        fs::create_dir_all(crate::home()).and_then(|()| fs::write(crate::home().join("models.ini"), settings(cfg, m, ctx, cache, batch, gpu_layers)))
+        fs::create_dir_all(crate::home()).and_then(|()| fs::write(crate::home().join("models.ini"), settings(cfg, m, ctx, cache, (chosen || !stream).then_some(batch), gpu_layers, stream)))
             .map_err(|e| Down { why: format!("could not write models.ini: {e}"), log: String::new() })?;
         serve::bring_up(cfg, exe, port, true, &mut |_| {})?;
         let id = engine::served_id(port, &m.file).unwrap_or_else(|| m.id.clone());
         on(Step::Loading(ctx));
-        let Err(why) = warm_up(port, &id) else { on(Step::Loaded(ctx, gpu_layers != "99")); return Ok((id, ctx)) };
+        let Err(why) = warm_up(port, &id) else {
+            on(Step::Loaded(ctx, if stream { How::Streamed } else if gpu_layers != "99" { How::Cpu { old_engine } } else { How::Card }));
+            return Ok((id, ctx))
+        };
+        if stream { stream = false; on(Step::NoStream); continue; }
         let low = why.to_lowercase();
         let full = ["out of device memory", "outofdevice", "failed to load", "alloc"].iter().any(|w| low.contains(w));
         if !full || (ctx <= SMALLEST_CONTEXT && gpu_layers != "99") { return Err(Down { why, log: serve::log_tail(12) }); }

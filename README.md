@@ -128,6 +128,7 @@ arcflare doctor
 | `arcflare backend [kind]` | List or select a llama.cpp backend (vulkan/rocm/cuda) |
 | `arcflare memory [profile]` | `lean` \| `balanced` \| `max` |
 | `arcflare batch [size]` | Physical batch: prefill speed against VRAM |
+| `arcflare stream [on\|off]` | [Models too big for the GPU](#models-too-big-for-the-gpu) from memory or the SSD (on by default) |
 | `arcflare fit [model]` | What fits, and with `--run` what actually runs best |
 | `arcflare gen` | 3D generation models (Hunyuan3D, TripoSR) and whether they are ready |
 | `arcflare gen setup <model>` | Install a generator (`--torch cuda\|cpu\|rocm`, `--torch-from <python>`, `--texture`) |
@@ -407,6 +408,25 @@ out for VRAM, that is the biggest avoidable cost.
     lean       prompt cache 512 MiB - 1 model resident - sleeps after 5 min idle
   > balanced   prompt cache 2048 MiB - 1 model resident - sleeps after 15 min idle
     max        prompt cache 8192 MiB - 4 models resident - never sleeps
+```
+
+## Models too big for the GPU
+
+A mixture-of-experts model uses a few of its experts for each token. When such a
+model is too big for the GPU, ArcFlare turns on llama.cpp's MoE cache
+(`--moe-cache-fit`): the experts in use stay on the GPU, and the others are read
+from system memory, or from the SSD when memory is too small as well. Use an NVMe
+drive for that: every expert that is not in memory is a read from the disk.
+
+This needs llama.cpp b13435 or newer (`arcflare engine install`). With an older one,
+or when it does not load, part of the model runs on the CPU as before. Other models
+do not change. `arcflare stream off` turns it off.
+
+We have not measured it on a graphics card yet. To compare both ways on yours, in a
+copy of this repository:
+
+```
+node scripts/stream-test.js <model>
 ```
 
 ## Batch size

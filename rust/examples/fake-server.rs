@@ -2,6 +2,7 @@
 //! how it behaves:
 //!   fail      it gives up at once, as llama-server does with a bad setting
 //!   devices   what --list-devices prints
+//!   help      what --help prints
 //!   broken    no model loads, for a reason that less memory does not solve
 //!   asked     every question that it got, one on a line
 //!   limit     "<context> <batch>": a model with more than this does not load, unless n-gpu-layers is auto
@@ -14,6 +15,7 @@ fn main() {
     let home = std::env::var("ARCFLARE_HOME").unwrap_or_default();
     let read = |name: &str| std::fs::read_to_string(Path::new(&home).join(name));
     if args.iter().any(|a| a == "--list-devices") { print!("{}", read("devices").unwrap_or_default()); return; }
+    if args.iter().any(|a| a == "--help") { print!("{}", read("help").unwrap_or_default()); return; }
     eprintln!("fake server, models in {}", std::env::var("LLAMA_CACHE").unwrap_or_default());
     if read("fail").is_ok() {
         eprintln!("error: this is why");
