@@ -24,7 +24,8 @@ jobs:
           for (const [name, q] of [["waves", "waves beach"], ["train", "train"], ["lake", "lake"], ["street", "street"], ["bird", "bird"], ["waterfall", "waterfall"], ["snow", "snow"], ["flowers", "flowers bee"]]) {
             const u = new URL("https://commons.wikimedia.org/w/api.php");
             u.search = new URLSearchParams({ action: "query", format: "json", generator: "search", gsrnamespace: 6, gsrlimit: 50, gsrsearch: `filetype:video "CC-Zero" ${q}`, prop: "videoinfo", viprop: "url|size|extmetadata|derivatives" });
-            const res = await fetch(u, { headers: head }), body = await res.text();
+            let body = "", res;
+            for (let n = 0; n < 5; n++) { res = await fetch(u, { headers: head }); body = await res.text(); if (!/too-busy/.test(body)) break; await wait(15000); }
             let j = {}; try { j = JSON.parse(body); } catch {}
             if (!j.query) console.log(name, res.status, body.slice(0, 300));
             const all = Object.values(j.query?.pages || {}).sort((a, b) => a.index - b.index).map((p) => ({ t: p.title, v: p.videoinfo?.[0] })).filter((x) => x.v);
@@ -52,8 +53,8 @@ jobs:
           set -o pipefail; mkdir -p out && cd clips
           A="node ../bin/arcflare.js gen edit"
           time $A "a calm 20 second nature film with a title, no traffic" *.webm -o ../out/nature.mp4 | tee ../out/nature.txt
-          time $A "a fast vertical teaser for social media, about 12 seconds, with short captions" *.webm -o ../out/teaser.mp4 | tee ../out/teaser.txt
-          time $A "gör en svartvit film på 15 sekunder om vatten, med svensk titel" *.webm -o ../out/vatten.mp4 | tee ../out/vatten.txt
+          time $A "a fast vertical teaser for social media, about 12 seconds, that shows a bit of everything, with short captions" *.webm -o ../out/teaser.mp4 | tee ../out/teaser.txt
+          time $A "gör en svartvit film på 15 sekunder med svensk titel" *.webm -o ../out/vatten.mp4 | tee ../out/vatten.txt
       - if: always()
         run: |
           cp clips/SOURCES.txt out/ || true
