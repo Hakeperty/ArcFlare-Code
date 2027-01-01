@@ -65,3 +65,14 @@ test("shop best leaves it at that when the model is already here", () => {
   assert.match(r.stdout, /already here/);
   assert.doesNotMatch(r.stdout, /RAN/);
 });
+
+test("engine install --if-missing leaves an engine that is there alone, and installs one when there is none", () => {
+  const install = (found) => cli(["engine", "install", "--if-missing"], `
+    lib("engine").findServer = () => ${JSON.stringify(found)};
+    lib("engine-install").install = async () => { console.log("INSTALLED"); return { server: "/new", tag: "b1", variant: "cpu" }; };`);
+  const kept = install("/mine/llama-server");
+  assert.strictEqual(kept.status, 0, kept.stderr);
+  assert.match(kept.stdout, /already .*\/mine\/llama-server/);
+  assert.doesNotMatch(kept.stdout, /INSTALLED/);
+  assert.match(install(null).stdout, /INSTALLED/);
+});

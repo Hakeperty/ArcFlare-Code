@@ -144,7 +144,7 @@ arcflare doctor
 | `arcflare report` | Send a bug, complaint or idea to [arcflare.net/report](https://arcflare.net/report) (`--title`, `--body`, `--kind`); `/report` in a session |
 | `arcflare mcp logout <server\|--all>` | Delete stored OAuth tokens for hosted MCP servers |
 | `arcflare doctor` | Check engine, GPU and harnesses |
-| `arcflare engine install` | Download llama.cpp for this machine (`--vulkan`, `--cuda`, `--cpu`, `--rocm`) |
+| `arcflare engine install` | Download llama.cpp for this machine (`--vulkan`, `--cuda`, `--cpu`, `--rocm`; `--if-missing` leaves an engine you already have alone) |
 | `arcflare set-engine <path>` | Remember where `llama-server` lives |
 | `arcflare engine lmstudio` | Run models in LM Studio instead (`--lms <path>`, `--port N`); `arcflare engine llamacpp` switches back |
 | `arcflare engine runtime` | Pick LM Studio's runtime (Vulkan, ROCm, CUDA, CPU) |

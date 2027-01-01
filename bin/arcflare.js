@@ -3067,7 +3067,13 @@ async function main() {
     }
 
     case "engine": {
-      if (argv[1] === "install") { await engineInstall(argv.slice(2)); return; }
+      if (argv[1] === "install") {
+        // The installers pass this on every run, also over an install whose owner chose an engine.
+        const here = argv.includes("--if-missing") && (usesLmStudio(cfg) || packKind(cfg) ? engineName(cfg) : engine.findServer(cfg.llamaServer, cfg.backend));
+        if (here) { console.log(`  ${c.green(ui.sym.ok)} there is an engine already ${c.dim(here)}`); return; }
+        await engineInstall(argv.slice(2));
+        return;
+      }
       if (argv[1] === "lmstudio" || argv[1] === "lm-studio") {
         const li = argv.indexOf("--lms");
         const lmsPath = li >= 0 ? argv[li + 1] : cfg.lmsPath;
