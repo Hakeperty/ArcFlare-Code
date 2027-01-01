@@ -1,0 +1,23 @@
+# A short trial of the benchmark runner with real model files. Removed again once it has passed.
+name: bench-trial
+on:
+  push:
+    branches: [claude/project-thread-af6qkm]
+    paths: [bench/run.py, .github/workflows/bench-trial.yml]
+permissions:
+  contents: read
+jobs:
+  trial:
+    strategy:
+      fail-fast: false
+      matrix:
+        quant: [Q4_K_M, IQ2_XXS]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 bench/run.py --cpu --quant ${{ matrix.quant }} --limit 20 --hours 0.9 --out out --work work
+      - if: always()
+        run: |
+          cat out/*.jsonl | cut -c1-1500
+          tail -n 30 work/server-*.log | cut -c1-300
