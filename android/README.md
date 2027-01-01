@@ -107,16 +107,23 @@ gets its address from Google's push service, and gives both to the computer insi
   at home (`ws://`, encrypted by the app itself) or through its Cloudflare address, with new keys for each connection.
   The phone rings only after the computer answered there.
 - **Call.** `LiveCallService` (types `phoneCall` and `microphone`) rings and shows Android's own call notification.
-  `CallActivity` is the call's screen: answer, decline, mute, speaker, hang up. It is the **only** screen shown over the
+  `CallActivity` is the call's screen: answer, decline, mute, speaker, camera, hang up. It is the **only** screen shown over the
   lock screen; it has no WebView and no way into the app, and `test/hygiene.test.js` fails if that changes.
   `LiveCall` holds the sound: the phone's own echo cancelling, earpiece or loudspeaker, and 14 s to change networks.
-- **Permissions** for this: FOREGROUND_SERVICE_PHONE_CALL, MANAGE_OWN_CALLS, VIBRATE, MODIFY_AUDIO_SETTINGS, WAKE_LOCK, and
+- **Video.** When the model can see (the computer shows it a red picture while the phone rings and asks for the colour),
+  the screen has **Camera on**. `CallCamera` then shows the picture and sends one JPEG of 480 by 640 a second over the same
+  encrypted line while something moves (one in three seconds otherwise); the computer gives the model the last four seconds
+  with each thing you say, and keeps nothing. It is on only after
+  a tap in that call, and stops when the screen is left. CAMERA is asked for at the first tap, with the phone unlocked.
+- **Calling the computer.** The phone button in the page asks the hub for a call (`/api/calls/phone/dial`, inside the tunnel);
+  the answer is encrypted with this phone's key like a wake-up, and `LiveCall.dial` connects with it. Google is not involved.
+- **Permissions** for this: CAMERA, FOREGROUND_SERVICE_PHONE_CALL, MANAGE_OWN_CALLS, VIBRATE, MODIFY_AUDIO_SETTINGS, WAKE_LOCK, and
   ACCESS_NETWORK_STATE and the push RECEIVE permission from Google's library. That library is under the Android Software
   Development Kit License where it talks to Google Play services; the Firebase part is Apache-2.0.
 - **Building it in.** CI writes `android/app/google-services.json` from the repository variable `GOOGLE_SERVICES_JSON`.
   Without it the app builds, and the switch is not shown.
 
-**None of this has run on a phone yet.** Bluetooth headsets are not chosen by the app.
+Calls have run on one phone; video has not yet. Bluetooth headsets are not chosen by the app.
 
 ## Layout
 

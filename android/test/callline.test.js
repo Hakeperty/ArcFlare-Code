@@ -74,7 +74,7 @@ test("a call from the computer to the app's own code: wake-up, connect, sound bo
   await exited;
   const lines = text.trim().split("\n");
   assert.equal(JSON.parse(lines[0]).from, "Qwen");
-  assert.deepEqual(lines.slice(1), ['j{"t":"ok","answered":false}', "f", "a640", "a40000", "a6", 'j{"t":"end","why":"the user hung up"}', "closed"]);
+  assert.deepEqual(lines.slice(1), ['j{"t":"ok","answered":false,"video":false}', "f", "a640", "a40000", "a6", 'j{"t":"end","why":"the user hung up"}', "closed"]);
   const end = await t.live.wait(t.id, -1, 0);
   assert.deepEqual([end.status, end.why], ["ended", "the user hung up"]);
 });

@@ -81,6 +81,7 @@ import java.util.function.Consumer;
  *
  * Real calls, which also ring while the app is closed (LiveCall, lib/hub/livecall.js), only need switching on here:
  *   liveState() -> { available, on, fullScreen }   liveOn() -> { token, key }   liveOff()   liveFullScreen()
+ *   liveCall({ data })   calls the computer
  */
 @CapacitorPlugin(
     name = "Call",
@@ -290,6 +291,20 @@ public class CallPlugin extends Plugin {
         CallPush.off(getContext()); // from here on a wake-up cannot be opened, whether or not Google is told
         if (was && canPush()) FirebaseMessaging.getInstance().deleteToken();
         call.resolve();
+    }
+
+    /** The person calls the computer. data: what the computer answered to the page, closed with this phone's key. */
+    @PluginMethod
+    public void liveCall(PluginCall call) {
+        byte[] key = CallPush.key(getContext());
+        if (key == null || getPermissionState("microphone") != PermissionState.GRANTED) { call.reject("Switch on Calls from your computer and allow the microphone first."); return; }
+        try {
+            LiveCall.dial(getContext().getApplicationContext(), key, call.getString("data", ""));
+            getActivity().startActivity(new Intent(getContext(), CallActivity.class));
+            call.resolve();
+        } catch (Exception e) {
+            call.reject(e instanceof IllegalStateException ? e.getMessage() : "The call could not be started.");
+        }
     }
 
     /** Android 14+: the setting that lets a call fill the screen of a locked phone. */

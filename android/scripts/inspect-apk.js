@@ -135,11 +135,12 @@ function check(s, { mode, pkg = "net.arcflare.app" }) {
   // FOREGROUND_SERVICE(_MICROPHONE): CallService keeps an answered call's microphone alive when the app leaves the screen.
   // USE_FULL_SCREEN_INTENT: a call from an agent rings over the lock screen (CallPlugin.ring).
   // FOREGROUND_SERVICE_PHONE_CALL to WAKE_LOCK: real calls (LiveCallService, LiveCall, CallActivity).
+  // CAMERA: a real call that the person turns into a video call (CallCamera).
   // ACCESS_NETWORK_STATE and c2dm RECEIVE (with WAKE_LOCK): Google's push library, which wakes the closed app for a call.
   const ALLOWED = ["android.permission.INTERNET", "android.permission.REQUEST_INSTALL_PACKAGES", "android.permission.POST_NOTIFICATIONS", "android.permission.RECORD_AUDIO",
     "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_MICROPHONE", "android.permission.USE_FULL_SCREEN_INTENT",
     "android.permission.FOREGROUND_SERVICE_PHONE_CALL", "android.permission.MANAGE_OWN_CALLS", "android.permission.VIBRATE", "android.permission.MODIFY_AUDIO_SETTINGS",
-    "android.permission.WAKE_LOCK", "android.permission.ACCESS_NETWORK_STATE", "com.google.android.c2dm.permission.RECEIVE", `${pkg}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`];
+    "android.permission.WAKE_LOCK", "android.permission.CAMERA", "android.permission.ACCESS_NETWORK_STATE", "com.google.android.c2dm.permission.RECEIVE", `${pkg}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`];
   const extra = s.permissions.filter((p) => !ALLOWED.includes(p));
   ok(s.permissions.includes("android.permission.INTERNET"), "the INTERNET permission is requested", "");
   ok(extra.length === 0, "no other permissions are requested", extra.join(", "));

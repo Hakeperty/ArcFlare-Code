@@ -87,6 +87,7 @@
         liveOn: function () { return p.liveOn(); },
         liveOff: function () { return p.liveOff(); },
         liveFullScreen: function () { return p.liveFullScreen(); },
+        liveCall: function (data) { return p.liveCall({ data: data }); },
       };
     },
     appUpdater: function () {

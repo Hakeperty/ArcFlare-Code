@@ -29,12 +29,15 @@ const later = (ms) => new Promise((r) => setTimeout(r, ms));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-e2e-")), w = worker();
   execFileSync(w.cmd, ["-c", MAKE, path.join(__dirname, "..", "lib", "hub"), w.config.models, dir, ...LINES], { stdio: ["ignore", "ignore", "pipe"] });
   const lines = LINES.map((_, i) => fs.readFileSync(path.join(dir, i + ".pcm")));
-  const asked = [];
+  const asked = [], pictures = [];
   const brain = http.createServer((req, res) => {
     let b = "";
     req.on("data", (d) => { b += d; }).on("end", async () => {
       b = JSON.parse(b);
-      const last = b.messages.at(-1).content.toLowerCase();
+      const say = b.messages.at(-1).content, seen = Array.isArray(say) && (say[0].image_url || say[0].video_url).url.split(",")[1];
+      if (/colour/.test(say[1]?.text)) return res.end("data: " + JSON.stringify({ choices: [{ delta: { content: "Red." } }] }) + "\n\n");
+      if (seen) pictures.push(Buffer.from(seen, "base64").toString());
+      const last = (seen ? say[1].text : say).toLowerCase();
       if (b.max_tokens > 1) asked.push(b.messages);
       for (const word of (/bye/.test(last) ? "Okay, goodbye. [hang up]" : /^stop\W*$/.test(last) ? "Okay." : /version/.test(last) ? "It is version 1.13.1, and one test fails." : LONG).split(" ")) {
         res.write("data: " + JSON.stringify({ choices: [{ delta: { content: word + " " } }] }) + "\n\n");
@@ -86,6 +89,8 @@ const later = (ms) => new Promise((r) => setTimeout(r, ms));
   talked = true;
   console.log(`first answer ${await answer(s.to)} s after they stopped talking`);
   await later(4000);
+  assert.ok(c.got.some((m) => m.video || m.t === "video"), "the model can see");
+  c.send("v", "a mug");
   flushed = 0;
   s = await say(1);
   const stop = (flushed - s.from) / 1000;
@@ -103,6 +108,7 @@ const later = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.deepStrictEqual([r.status, r.why], ["ended", "the talk was finished"]);
   assert.ok(said.startsWith("Hi, the desktop release is ready. Do you have a minute?"), "a hello does not cut the first line");
   assert.ok(!/market|apples|bus|walked/i.test(JSON.stringify(r.turns)), "somebody in the background is not heard");
+  assert.ok(pictures.length && pictures.every((p) => p === "a mug"), "the model gets what the camera shows");
   assert.ok(flushed && stop < 1.6, "it stops when it is interrupted");
   assert.ok(/1\.13\.1/.test(said) && !said.includes("number six"), "only what was said out loud is in the transcript");
   assert.ok(asked.length >= 3 && !JSON.stringify(asked[1]).includes("number six"), "the model is told only what was said out loud");

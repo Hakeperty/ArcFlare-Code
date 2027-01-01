@@ -55,7 +55,7 @@ public class LiveCallService extends Service {
         LiveCall c = LiveCall.current;
         if (c != null && call == null) {
             call = c;
-            if (show()) ring();
+            if (show() && c.state == LiveCall.RINGING) ring();
         } else if (call == null) {
             // It ended before this started. Android still wants to see the notification it was promised.
             foreground(new NotificationCompat.Builder(this, channel()).setSmallIcon(R.mipmap.ic_launcher).setContentTitle("Call ended").build(), false);
@@ -140,7 +140,7 @@ public class LiveCallService extends Service {
 
     private void stop() {
         hush();
-        if (call != null && call.answeredAt == 0 && !LiveCall.DECLINED.equals(call.why)) missed(call);
+        if (call != null && call.answeredAt == 0 && !call.dialed && !LiveCall.DECLINED.equals(call.why)) missed(call);
         call = null;
         talking = false;
         stopForeground(STOP_FOREGROUND_REMOVE);

@@ -6,19 +6,28 @@ Speech runs on the processor; only the model behind "brain" uses the graphics ca
 person speaks, and the model is told only the sentences that were said out loud.
 
 stdin and stdout carry messages: one byte of type, four bytes of length (big endian), the data.
-  in:  c config (JSON, first), g the person picked up, a their voice (16 kHz, 16-bit mono)
+  in:  c config (JSON, first), g the person picked up, a their voice (16 kHz, 16-bit mono),
+       v what their camera shows now (JPEG), or nothing: the camera is off,
+       q what the web says (JSON {words, text})
   out: r ready (the first line is made), a speech (24 kHz, 16-bit mono, sent a second ahead), f drop what is not played yet,
-       s a sentence begins (JSON text), t a turn (JSON {who, text}), l a line for the log (JSON text), h hang up (JSON {why})
+       s a sentence begins (JSON text), t a turn (JSON {who, text}), l a line for the log (JSON text),
+       v the model can see, q search the web (JSON text), h hang up (JSON {why})
 """
+import base64
 import json
+import queue
 import os
 import re
 import struct
+import subprocess
 import sys
+import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 import wave
+import zlib
 
 import numpy as np
 
@@ -26,12 +35,14 @@ MIC, OUT = 16000, 24000     # what the recogniser wants, what the voice makes
 QUIET_S = 45
 NODS = set("a ah alright aha cool fine good great hello hey hi hm hmm huh i mhm mm mmm nice oh ok okay right see sure uh uhhuh um yeah yep yes you".split())
 HANG = "[hang up]"
-RULES = """You are on a phone call with the owner of this computer. You called them. Everything you write is read out loud.
+RULES = """You are on a phone call with the owner of this computer. %s called %s. Everything you write is read out loud.
 Talk like a person on the phone: one to three short sentences, no lists, no markdown, no symbols, no emojis. Ask one thing at a time.
 Their words come from speech recognition and can be wrong: if something important is unclear, ask.
-You only know what is written below. If you do not know something, say so. Never claim that you did something.
+Answer general questions from what you know. About ArcFlare, this computer and the owner's work you know only what is written below: if it is not there, say that you do not know.
+For news, weather, prices, sports, opening hours and anything else that may have changed, or when they ask you to look something up, write only [search: a few words] and nothing else. You then get what the web says. You can do nothing else on the computer: never claim that you did something.
+While they have their camera on, you see what it shows with their words.
 A spoken yes is never an approval for a release, for spending money or for deleting. Say that they have to confirm it with a tap.
-When the talk is finished or they say goodbye, say a short goodbye and end with """ + HANG
+When the talk is finished, or they say goodbye or ask you to end the call, say only a short goodbye and end with """ + HANG
 
 
 def log(*a):
@@ -40,6 +51,29 @@ def log(*a):
 
 def rms(a):
     return float(np.sqrt(np.mean(a * a)))
+
+
+def red():
+    """A red picture (PNG), to find out whether the model can see."""
+    def part(kind, d):
+        return struct.pack(">I", len(d)) + kind + d + struct.pack(">I", zlib.crc32(kind + d))
+    return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 224, 224, 8, 2, 0, 0, 0))
+            + part(b"IDAT", zlib.compress((b"\0" + b"\xff\0\0" * 224) * 224)) + part(b"IEND", b""))
+
+
+def film(pictures):
+    """One picture a second as a short video (MP4), which a model follows better than single pictures. None without ffmpeg."""
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            for i, p in enumerate(pictures):
+                with open(os.path.join(d, "%d.jpg" % i), "wb") as f:
+                    f.write(p)
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-framerate", "1", "-i", "%d.jpg", "-vf", "scale=360:-2", "-pix_fmt", "yuv420p", "o.mp4"],
+                           cwd=d, check=True, timeout=5, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+            with open(os.path.join(d, "o.mp4"), "rb") as f:
+                return f.read()
+    except (OSError, subprocess.SubprocessError) as e:
+        log("no video:", e)
 
 
 def sentences(pieces):
@@ -232,11 +266,15 @@ class Call:
         self.wire, self.cfg, self.talk = wire, cfg, []
         self.sp, self.pl = Speech(cfg["models"], cfg.get("threads") or 4), Player(wire)
         self.gate = Gate()
+        self.seen, self.clips = [], True       # (when, JPEG) of the last seconds; clips: the model takes video too
+        self.found = queue.Queue()
 
-    def ask(self, warm=False):
-        """The model's answer as it is written. warm: only reads the instructions in, so that the first answer comes fast."""
+    def ask(self, warm=False, look=None, found=None):
+        """The model's answer as it is written. warm: only reads the instructions in, so that the first answer comes fast.
+        look: (words, picture) to ask about instead of the talk. found: what a web search gave for their last words."""
         about = self.cfg.get("context")
-        msgs = [{"role": "system", "content": RULES + ("\n\nWhat this call is about:\n" + about if about else "")},
+        msgs = [{"role": "system", "content": RULES % (("They", "you") if self.cfg.get("dialed") else ("You", "them"))
+                 + "\n\n" + self.cfg.get("facts", "") + ("\n\nWhat this call is about:\n" + about if about else "")},
                 {"role": "user", "content": "(They picked up the phone.)"}]
         for t in self.talk + ([{"who": "agent", "text": self.cfg["say"]}] if warm else []):
             role = "assistant" if t["who"] == "agent" else "user"
@@ -244,17 +282,85 @@ class Call:
                 msgs[-1]["content"] += " " + t["text"]
             else:
                 msgs.append({"role": role, "content": t["text"]})
+        if found:
+            msgs[-1]["content"] += "\n\n(You searched the web. Answer from this in one to three short sentences, or say that it is not there.)\n" + found
+        clip = None
+        if look:
+            msgs[1:] = [{"role": "user", "content": self.picture(*look, "png")}]
+        elif not warm:      # only with their last words: older pictures would fill the model's memory
+            seen = self.camera()
+            clip = len(seen) > 2 and self.clips and film(seen)
+            if clip:
+                msgs[-1]["content"] = [{"type": "video_url", "video_url": {"url": "data:video/mp4;base64," + base64.b64encode(clip).decode()}},
+                                       {"type": "text", "text": "(The video is what their camera showed in the last seconds. It ends now.) " + msgs[-1]["content"]}]
+            elif seen:
+                msgs[-1]["content"] = self.picture("(The picture is what their camera shows now.) " + msgs[-1]["content"], seen[-1], "jpeg")
         body = {"messages": msgs, "stream": True, "max_tokens": 1 if warm else 300, "temperature": 0.6, "chat_template_kwargs": {"enable_thinking": False}}
         if self.cfg.get("model"):
             body["model"] = self.cfg["model"]
         r = urllib.request.Request(self.cfg["brain"] + "/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
-        with urllib.request.urlopen(r, timeout=30) as f:
+        try:
+            f = urllib.request.urlopen(r, timeout=30)
+        except urllib.error.HTTPError:
+            if not clip:
+                raise
+            self.clips = False      # this server takes pictures only
+            yield from self.ask(found=found)
+            return
+        with f:
             for line in f:
                 if line.startswith(b"data: {"):
                     c = (json.loads(line[6:]).get("choices") or [{}])[0]
                     t = (c.get("delta") or {}).get("content")
                     if t:
                         yield t
+
+    def think(self):
+        """The model's answer, with a web search in between when it asks for one."""
+        buf = ""
+        for p in self.ask():
+            buf += p
+            if "[" not in buf:
+                yield buf
+                buf = ""
+            elif "]" in buf:
+                m = re.search(r"\[search:?\s*([^\]]+)\]", buf, re.I)
+                if not m:
+                    yield buf
+                    buf = ""
+                    continue
+                yield "One moment, I'll look that up.\n"
+                yield from self.ask(found=self.look_up(m[1].strip()[:200]))
+                return
+        yield buf
+
+    def look_up(self, words):
+        self.wire.send("q", words)
+        end = time.monotonic() + 12
+        while True:
+            try:
+                r = self.found.get(timeout=max(0.01, end - time.monotonic()))
+            except queue.Empty:
+                return "The search took too long."
+            if r["words"] == words:     # not the late answer to an older one
+                return r["text"]
+
+    @staticmethod
+    def picture(words, data, kind):
+        return [{"type": "image_url", "image_url": {"url": "data:image/%s;base64,%s" % (kind, base64.b64encode(data).decode())}}, {"type": "text", "text": words}]
+
+    def camera(self):
+        """The pictures of the last seconds. The phone sends one a second while something moves, and one in three seconds otherwise."""
+        now = time.monotonic()
+        return [p for at, p in list(self.seen) if now - at < 4.5]
+
+    def can_see(self):
+        """Tells the phone to offer its camera when the model names the colour of a picture. Some servers take a picture and drop it."""
+        try:
+            if "red" in "".join(self.ask(look=("What colour is this picture? Answer with one word.", red()))).lower():
+                self.wire.send("v")
+        except Exception as e:
+            log("the model cannot see:", e)
 
     def warm(self):
         """False when the model is at work for somebody else, or not there: then the phone must not ring."""
@@ -309,13 +415,14 @@ class Call:
         for s in said:
             self.note("agent", s)
         self.note("user", text)
-        threading.Thread(target=self.speak, args=(turn, self.ask()), daemon=True).start()
+        threading.Thread(target=self.speak, args=(turn, self.think()), daemon=True).start()
 
     def run(self):
         if not self.warm():
             return self.wire.send("h", {"why": "the model is busy or not running"})
         self.speak(0, iter([self.cfg["say"]]))      # made before it rings, said when they pick up
         self.wire.send("r")
+        threading.Thread(target=self.can_see, daemon=True).start()
         up, buf, quiet, loud = False, b"", 0, 0
         while True:
             kind, d = self.wire.read()
@@ -323,6 +430,12 @@ class Call:
                 return
             if kind == "g" and not up:
                 up, quiet, self.pl.paused = True, time.monotonic(), False
+            if kind == "v":
+                if bool(d) != bool(self.seen):
+                    self.wire.send("l", "the camera is on" if d else "the camera is off")
+                self.seen = self.seen[-3:] + [(time.monotonic(), d)] if d else []
+            if kind == "q":
+                self.found.put(json.loads(d))
             if kind != "a" or not up:
                 continue
             buf += d

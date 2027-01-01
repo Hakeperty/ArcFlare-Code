@@ -45,8 +45,14 @@
         </a>
         <h1 id="agent-name" class="tb-title"></h1>
       </div>
+      <!-- Calls the computer (CallPlugin.liveCall): hidden in a browser and in an older app -->
+      <button id="call-pc" class="icon-btn" type="button" aria-label="Call your computer" hidden>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h3l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v3a3 3 0 0 1-3 3A15 15 0 0 1 3 6a3 3 0 0 1 3-3z"/></svg>
+      </button>
       <span id="conn-chip" class="chip conn" data-kind="home"><span class="conn-dot" aria-hidden="true"></span><span id="conn-text">Home network</span></span>
     </header>
+
+    <p id="call-pc-error" class="banner error" role="alert" hidden></p>
 
     <!-- The phone app's own updates from arcflare.net (appupdate.js, in the app only). -->
     <div id="upd-panel" class="upd-panel" role="region" aria-label="App update" hidden>

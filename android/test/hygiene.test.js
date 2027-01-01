@@ -123,9 +123,9 @@ test("manifest: allowBackup=false, rules files, networkSecurityConfig, no debugg
   // INTERNET, REQUEST_INSTALL_PACKAGES (AppUpdaterPlugin), POST_NOTIFICATIONS (NotifierPlugin), RECORD_AUDIO (CallPlugin),
   // FOREGROUND_SERVICE and FOREGROUND_SERVICE_MICROPHONE (CallService), USE_FULL_SCREEN_INTENT (ringing over the lock
   // screen). Real calls (LiveCallService, LiveCall): FOREGROUND_SERVICE_PHONE_CALL with MANAGE_OWN_CALLS, VIBRATE,
-  // MODIFY_AUDIO_SETTINGS (earpiece and loudspeaker), WAKE_LOCK (screen off at the ear). Nothing else.
+  // MODIFY_AUDIO_SETTINGS (earpiece and loudspeaker), WAKE_LOCK (screen off at the ear), CAMERA (CallCamera). Nothing else.
   assert.deepEqual([...m.matchAll(/<uses-permission android:name="([^"]+)"/g)].map((x) => x[1]).sort(),
-    ["android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_MICROPHONE", "android.permission.FOREGROUND_SERVICE_PHONE_CALL", "android.permission.INTERNET",
+    ["android.permission.CAMERA", "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_MICROPHONE", "android.permission.FOREGROUND_SERVICE_PHONE_CALL", "android.permission.INTERNET",
       "android.permission.MANAGE_OWN_CALLS", "android.permission.MODIFY_AUDIO_SETTINGS",
       "android.permission.POST_NOTIFICATIONS", "android.permission.RECORD_AUDIO", "android.permission.REQUEST_INSTALL_PACKAGES",
       "android.permission.USE_FULL_SCREEN_INTENT", "android.permission.VIBRATE", "android.permission.WAKE_LOCK"]);
@@ -187,7 +187,7 @@ test("two apps from one project: chat and agent flavors; only agent changes the 
 
 test("native source lint (greps only, cannot catch an inverted condition): MainActivity and NavPolicy", () => {
   const dir = path.join(native, "java", "net", "arcflare", "app");
-  assert.deepEqual(fs.readdirSync(dir).sort(), ["AppUpdaterPlugin.java", "CallActivity.java", "CallLine.java", "CallPlugin.java", "CallPush.java", "CallService.java", "LiveCall.java", "LiveCallService.java", "MainActivity.java", "MuLawWav.java", "NavPolicy.java", "NotifierPlugin.java", "OnlineUpdate.java"].concat(["LlamaEngine.java", "LocalAiPlugin.java", "ModelCatalog.java"]).sort(), "no NavGuard plugin any more");
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["AppUpdaterPlugin.java", "CallActivity.java", "CallCamera.java", "CallViews.java", "CallLine.java", "CallPlugin.java", "CallPush.java", "CallService.java", "LiveCall.java", "LiveCallService.java", "MainActivity.java", "MuLawWav.java", "NavPolicy.java", "NotifierPlugin.java", "OnlineUpdate.java"].concat(["LlamaEngine.java", "LocalAiPlugin.java", "ModelCatalog.java"]).sort(), "no NavGuard plugin any more");
   const main = read(path.join(dir, "MainActivity.java"));
   // CallService: the microphone type only, a refused start caught (Android 14 from the background), never restarted by
   // Android on its own; CallPlugin starts it only while the app is on screen and stops it with the recording.
@@ -329,6 +329,12 @@ test("native source lint: no Android call that needs a permission the manifest d
   for (const f of [...files, ...manifests]) if (f !== call) assert.doesNotMatch(read(f), OVER_LOCK, `${path.basename(f)} must not show the app over the lock screen`);
   assert.match(read(call), /setShowWhenLocked\(true\)/);
   assert.doesNotMatch(strip(read(call)), /WebView|Bridge|MainActivity|startActivity|new Intent|loadUrl|DISMISS_KEYGUARD|requestDismissKeyguard/, "the call's screen leads nowhere else");
+  // The camera belongs to a real call: one class uses it, only the call's screen starts that, and leaving the screen ends it.
+  for (const f of files) {
+    if (path.basename(f) !== "CallCamera.java") assert.doesNotMatch(strip(read(f)), /openCamera|CameraManager/, path.basename(f));
+    if (f !== call) assert.doesNotMatch(strip(read(f)), /new CallCamera\(/, path.basename(f));
+  }
+  assert.match(read(call), /protected void onStop\(\) \{\s*cameraOff\(\);/);
   for (const [permission, api] of Object.entries(NEEDS)) {
     if (manifest.includes("android.permission." + permission + '"')) continue;
     for (const f of files) assert.doesNotMatch(strip(read(f)), api, path.basename(f) + " uses an API that needs " + permission);

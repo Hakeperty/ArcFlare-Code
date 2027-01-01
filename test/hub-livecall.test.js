@@ -9,7 +9,7 @@ const path = require("path");
 const http = require("http");
 const { spawnSync } = require("child_process");
 const crypto = require("crypto");
-const { LiveCalls } = require("../lib/hub/livecall");
+const { LiveCalls, facts, hkdf } = require("../lib/hub/livecall");
 const { CallBox } = require("../lib/hub/calls");
 const { fakePhone, connect } = require("./_livecall-phone");
 
@@ -22,7 +22,8 @@ const out = (t, d) => { const h = Buffer.alloc(5); h.write(t, 0, "latin1"); d = 
 let b = Buffer.alloc(0), cfg;
 process.stdin.on("data", (d) => { b = Buffer.concat([b, d]);
   while (b.length >= 5 && b.length >= 5 + b.readUInt32BE(1)) { const t = String.fromCharCode(b[0]), n = b.readUInt32BE(1), m = b.subarray(5, 5 + n); b = b.subarray(5 + n);
-    if (t === "c") { cfg = JSON.parse(m); if (cfg.say === "busy") return out("h", JSON.stringify({ why: "the model is busy or not running" })); if (cfg.say === "crash") { console.error("no such model"); process.exit(3); } out("r", ""); }
+    if (t === "c") { cfg = JSON.parse(m); if (cfg.say === "busy") return out("h", JSON.stringify({ why: "the model is busy or not running" })); if (cfg.say === "crash") { console.error("no such model"); process.exit(3); } out("r", ""); out("v", ""); }
+    if (t === "v") out("a", "picture:" + m);
     if (t === "g") { out("t", JSON.stringify({ who: "agent", text: cfg.say + "|" + cfg.context + "|" + cfg.brain })); out("s", JSON.stringify("Still there?")); out("a", "hello!"); }
     if (t === "a") { if (m.toString() === "bye!") out("h", JSON.stringify({ why: "the talk was finished" })); else { out("f", ""); out("a", m); } } } });`;
 
@@ -49,13 +50,17 @@ test("a call: the wake-up rings the phone, it answers, sound goes both ways, and
   const c = connect(push.urls[0], phone.key, (type, data) => heard.push(type + (type === "j" ? "" : data)));
   await c.open;
   c.say("ringing");
+  c.send("v", "too early!");
   c.send("a", "too early!");
   c.say("answer");
   c.send("a", "abcd");
   while (!heard.includes("aabcd")) await later(10);
   assert.deepStrictEqual(heard.filter((x) => x !== "j"), ["ahello!", "f", "aabcd"], "nothing of the phone's sound is used before it answers");
-  assert.deepStrictEqual(c.got[0], { t: "ok", answered: false });
+  assert.deepStrictEqual(c.got[0], { t: "ok", answered: false, video: c.got[0].video });
   await assert.rejects(live.start({ say: "again" }), /already in a call/);
+  assert.ok(c.got.some((m) => m.video || m.t === "video"), "the phone may offer its camera");
+  c.send("v", "JPEG");
+  while (!heard.includes("apicture:JPEG")) await later(10);
   c.send("a", "bye!");
   const r = await ended(id);
   assert.deepStrictEqual([r.status, r.why, r.turns], ["ended", "the talk was finished", [{ who: "agent", text: "Hi.|why|B" }, { who: "agent", text: "Still there?" }]], "also what it was saying when the call ended");
@@ -77,7 +82,7 @@ test("a stranger's first bytes in the same packet as the request close that conn
   await c.open;
   c.say("ringing");
   while (!c.got.length) await later(10);
-  assert.deepStrictEqual(c.got[0], { t: "ok", answered: false }, "the phone still gets in");
+  assert.deepStrictEqual(c.got[0], { t: "ok", answered: false, video: c.got[0].video }, "the phone still gets in");
 });
 
 test("only a phone with the key gets in: another key, a replayed connection, a wrong call id and plain requests do not", async (t) => {
@@ -119,11 +124,58 @@ test("decline, hang up, no answer and a lost connection each end the call with t
   const back = connect(x.push.urls[0], phone.key);
   await back.open; back.say("ringing");
   while (!back.got.length) await later(10);
-  assert.deepStrictEqual(back.got[0], { t: "ok", answered: true });
+  assert.deepStrictEqual(back.got[0], { t: "ok", answered: true, video: true });
   await later(400);
   assert.strictEqual(back.ws.readyState, WebSocket.OPEN, "it is not cut off after it came back");
   back.ws.close();
   assert.strictEqual((await ended(x.id)).why, "the connection to the phone was lost");
+});
+
+test("the person calls the computer: no wake-up, the phone may answer before the model is there, and then it is told", async (t) => {
+  const { phone, live, ended } = await setup(t);
+  assert.throws(() => live.dial("stranger"), /Switch on/);
+  const { data } = live.dial("dev1");
+  const b = Buffer.from(data, "base64"), d = crypto.createDecipheriv("aes-256-gcm", hkdf(phone.key, Buffer.alloc(0), "arcflare push"), b.subarray(0, 12));
+  d.setAuthTag(b.subarray(-16));
+  const { urls, id } = JSON.parse(Buffer.concat([d.update(b.subarray(12, -16)), d.final()]));
+  let sound = "";
+  const c = connect(urls[0], phone.key, (type, x) => { if (type === "a") sound += x; });
+  await c.open;
+  c.say("answer");
+  while (!sound.includes("hello!")) await later(10);
+  assert.ok(c.got.some((m) => m.t === "up"));
+  assert.strictEqual(phone.pushes.length, 0);
+  assert.throws(() => live.dial("dev1"), /already in a call/);
+  c.say("end");
+  const r = await ended(id);
+  assert.match(r.turns[0].text, /What can I do for you/);
+});
+
+test("what a call may know: the day, this version and the newest ones, also when GitHub does not answer", async () => {
+  const now = new Date("2027-01-01T20:00:00Z");
+  const ok = await facts({ now, fetchImpl: async (u) => ({ ok: true, json: async () => ({ tag_name: u.includes("Code") ? "v9.9.9" : "v8.8.8", published_at: "2026-12-31T10:00:00Z", body: "## New\n- **Calls** [x](http://y)" }) }) });
+  assert.match(ok, /1 January 2027[\s\S]*9\.9\.9[\s\S]*Calls x[\s\S]*This computer runs \d+\.\d+[\s\S]*8\.8\.8/);
+  assert.match(await facts({ now, fetchImpl: async () => { throw new Error("offline"); } }), /could not look up/);
+});
+
+test("the model asks for a web search in the middle of an answer and goes on with what was found", { skip: spawnSync("python3", ["-V"]).status !== 0 }, () => {
+  const r = spawnSync("python3", ["-B", "-c", `
+import sys, types, threading, queue, json
+sys.modules["numpy"] = types.ModuleType("numpy"); sys.path.insert(0, sys.argv[1])
+import livecall
+c = livecall.Call.__new__(livecall.Call)
+c.found = queue.Queue()
+class Wire:
+    def send(self, kind, data=b""):
+        assert (kind, data) == ("q", "weather Praia")
+        c.found.put({"words": "older", "text": "no"}); c.found.put({"words": data, "text": "Sunny."})
+c.wire = Wire()
+c.ask = lambda found=None: iter([found]) if found else iter(["[sea", "rch: weather", " Praia] ignored"])
+assert "".join(c.think()) == "One moment, I'll look that up.\\nSunny."
+c.ask = lambda found=None: iter(["Bye. ", "[hang", " up]"])
+assert "".join(c.think()) == "Bye. [hang up]"
+`, path.join(__dirname, "..", "lib", "hub")], { encoding: "utf8" });
+  assert.strictEqual(r.status, 0, r.stderr);
 });
 
 test("the phone does not ring while the model is busy", async (t) => {

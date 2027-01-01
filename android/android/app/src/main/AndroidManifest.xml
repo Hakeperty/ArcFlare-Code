@@ -73,7 +73,7 @@
         <!-- The template's FileProvider is removed: nothing in this app shares files. -->
     </application>
 
-    <!-- Network, and installing updates of this app itself. No camera, storage, location or any other permission. -->
+    <!-- Network, and installing updates of this app itself. No storage, location or any other permission. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Lets the app hand Android an update it downloaded from the hub (AppUpdaterPlugin). Android still asks the
          user every time, and installs it only if it is signed with this app's key. -->
@@ -97,6 +97,10 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Showing something to the model in a real call (CallCamera). Asked for at the first tap on "Camera on". -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <!-- Android 11+ hides other apps unless asked: the phone's speech recogniser and text-to-speech voice (CallPlugin). -->
     <queries>

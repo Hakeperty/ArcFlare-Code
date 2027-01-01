@@ -10,6 +10,7 @@ import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.AudioTrack;
 import android.media.MediaRecorder;
+import android.media.ToneGenerator;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -41,12 +42,19 @@ final class LiveCall implements CallLine.Listener {
     /** The call that rings or is under way, or null. */
     static volatile LiveCall current;
 
+    /** The person called the computer, and not the other way round. */
+    final boolean dialed;
+    /** It is not taken yet: the computer starts its model. */
+    volatile boolean dialing;
+
     final String from;
     final boolean emergency;
     volatile int state = RINGING;
     volatile String why = "";
     volatile long answeredAt;
     volatile boolean speaker, muted;
+    /** The model can see, so the screen offers the camera. */
+    volatile boolean video;
 
     private final Context ctx;
     private final byte[] key;
@@ -56,8 +64,10 @@ final class LiveCall implements CallLine.Listener {
     private volatile CallLine line;
     private volatile Runnable changed;
     private volatile boolean flush;
+    private volatile float loud;
 
-    private LiveCall(Context ctx, byte[] key, JSONObject o) throws JSONException {
+    private LiveCall(Context ctx, byte[] key, JSONObject o, boolean dialed) throws JSONException {
+        this.dialed = dialing = dialed;
         this.ctx = ctx;
         this.key = key;
         String name = o.optString("from", "Your computer");
@@ -73,7 +83,7 @@ final class LiveCall implements CallLine.Listener {
         LiveCall c;
         synchronized (LiveCall.class) {
             if (current != null) return; // the computer makes one call at a time: this is the same wake-up again
-            try { c = new LiveCall(ctx, key, new JSONObject(CallLine.openPush(key, data))); }
+            try { c = new LiveCall(ctx, key, new JSONObject(CallLine.openPush(key, data)), false); }
             catch (GeneralSecurityException | JSONException | RuntimeException e) { return; } // not from the paired computer
             current = c;
         }
@@ -83,6 +93,23 @@ final class LiveCall implements CallLine.Listener {
         } catch (RuntimeException e) { // Android did not let it start: without the service nothing would ring
             c.finish("Android did not allow the call");
         }
+    }
+
+    /** The person calls the computer. data: what the computer gave the app for it. The line is made in the background. */
+    static void dial(Context ctx, byte[] key, String data) throws GeneralSecurityException, JSONException {
+        LiveCall c = new LiveCall(ctx, key, new JSONObject(CallLine.openPush(key, data)), true);
+        synchronized (LiveCall.class) {
+            if (current != null) throw new IllegalStateException("There is a call already.");
+            current = c;
+        }
+        c.state = TALKING; // the microphone is on from the start, as in any call one makes
+        try {
+            ctx.startForegroundService(new Intent(ctx, LiveCallService.class));
+        } catch (RuntimeException e) {
+            c.finish("Android did not allow the call");
+            return;
+        }
+        new Thread(() -> { if (!c.connect()) c.finish("the computer could not be reached"); }, "arcflare-call-dial").start();
     }
 
     /** What the screen and the notification do when something changed. Runs on the main thread. */
@@ -125,6 +152,9 @@ final class LiveCall implements CallLine.Listener {
             try {
                 JSONObject o = new JSONObject(new String(data, StandardCharsets.UTF_8));
                 if ("end".equals(o.optString("t"))) finish(o.optString("why"));
+                else if ("up".equals(o.optString("t"))) {
+                    if (dialing) { dialing = false; answeredAt = SystemClock.elapsedRealtime(); tell(); }
+                } else if (!video && ("video".equals(o.optString("t")) || o.optBoolean("video"))) { video = true; tell(); }
             } catch (JSONException e) { /* a newer computer may say things this app does not know */ }
         }
     }
@@ -182,6 +212,12 @@ final class LiveCall implements CallLine.Listener {
         route(ctx.getSystemService(AudioManager.class));
     }
 
+    /** What the camera shows now (JPEG), or nothing when it was switched off. Not on the main thread. */
+    void show(byte[] jpeg) {
+        CallLine l = line;
+        try { if (l != null && state == TALKING) l.send('v', jpeg); } catch (IOException e) { /* the next picture comes soon */ }
+    }
+
     // ---- sound ----
 
     /** LiveCallService calls this once, when the call is answered and the microphone may be used. */
@@ -203,7 +239,7 @@ final class LiveCall implements CallLine.Listener {
         AudioRecord rec = null;
         try {
             int min = AudioRecord.getMinBufferSize(MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 3200));
+            rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, MIC_RATE * 2)); // 1 s: nothing is lost while a picture goes out
             rec.startRecording();
             byte[] b = new byte[640];
             while (state == TALKING) {
@@ -220,6 +256,15 @@ final class LiveCall implements CallLine.Listener {
         }
     }
 
+    /** How loud the computer's voice is now, 0 to 1, for the screen. */
+    float loud() { return loud; }
+
+    private static float loudness(byte[] pcm) {
+        double sum = 0;
+        for (int i = 0; i + 1 < pcm.length; i += 2) { double s = (short) (pcm[i] & 255 | pcm[i + 1] << 8) / 32768.0; sum += s * s; }
+        return (float) Math.min(1, 5 * Math.sqrt(2 * sum / pcm.length));
+    }
+
     private void speak() {
         AudioManager am = ctx.getSystemService(AudioManager.class);
         AudioTrack t = null;
@@ -233,9 +278,16 @@ final class LiveCall implements CallLine.Listener {
             int min = AudioTrack.getMinBufferSize(VOICE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
             t = new AudioTrack(talk, f, Math.max(min, VOICE_RATE / 5), AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE); // 100 ms at least
             t.play();
+            if (dialing) {
+                ToneGenerator tone = new ToneGenerator(AudioManager.STREAM_VOICE_CALL, 50);
+                tone.startTone(ToneGenerator.TONE_SUP_RINGTONE);
+                while (dialing && state == TALKING) Thread.sleep(50);
+                tone.release();
+            }
             while (state == TALKING) {
                 byte[] b = voice.poll(50, TimeUnit.MILLISECONDS);
                 if (flush) { flush = false; t.pause(); t.flush(); t.play(); }
+                loud = b == null ? 0 : loudness(b);
                 if (b != null) t.write(b, 0, b.length);
             }
         } catch (InterruptedException | RuntimeException e) {
