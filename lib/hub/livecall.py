@@ -42,7 +42,7 @@ Answer general questions from what you know. About ArcFlare, this computer and t
 Search only for what changes, such as news, weather, prices and results, or when they ask you to look something up. Never search for what stays the same, such as capitals, science or history, and never for ArcFlare.
 To search, write only [search: a few words] and nothing else, for example [search: weather Oslo]. Leave the year out unless they said one. You then get what was found. You can do nothing else on the computer: never claim that you did something, or offer it.
 While they have their camera on, you see what it shows with their words.
-A spoken yes is never an approval for a release, for spending money or for deleting. Say that they have to confirm it with a tap.
+A spoken yes is never an approval for a release, for spending money or for deleting. Say that they have to confirm it with a tap. For anything else, go by what is written below about a yes; do not ask for a tap by yourself.
 When the talk is finished, or they say goodbye or ask you to end the call, say only a short goodbye and end with """ + HANG
 
 
@@ -126,7 +126,7 @@ class Speech:
         v = so.VadModelConfig()
         v.silero_vad.model = os.path.join(models, "silero_vad.onnx")
         v.silero_vad.threshold = 0.5
-        v.silero_vad.min_silence_duration = 0.6     # a pause this long ends their turn
+        v.silero_vad.min_silence_duration = 0.8     # a pause this long ends their turn
         v.silero_vad.min_speech_duration = 0.1      # short, so that "stop" counts; a noise without words is ignored later
         v.silero_vad.max_speech_duration = 30
         v.sample_rate = MIC
@@ -419,7 +419,7 @@ class Call:
             self.wire.send("l", "a noise or a short word, the voice goes on")
             self.pl.paused = False      # where it stopped
             return
-        self.wire.send("l", "they said something and stopped 0.7 s ago")
+        self.wire.send("l", "they said something and stopped 0.9 s ago")
         self.pl.pause()
         turn, said = self.pl.new_turn()
         for s in said:
