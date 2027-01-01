@@ -170,7 +170,8 @@ test("github work: one comment shows the progress, without commands or what the 
   assert.match(sent[1].body, /^\*\*Working on it\*\*[^]*1 steps\. Last: runs `npm`\./);
   assert.match(sent.at(-1).body, /^\*\*Done\*\*/);
   assert.ok(!JSON.stringify(sent).includes("abc"));
-  assert.equal(github.doing("edit_file", { path: "lib/a.js`@x" }), "edit_file `lib/a.jsx`");
+  assert.equal(github.doing("edit_file", { path: "lib/a.js" }), "edit_file `lib/a.js`");
+  assert.equal(github.doing("edit_file", { path: "the key is abc" }), "edit_file");
   assert.equal(github.doing("bash", { command: "KEY=abc node x" }), "runs a command");
   assert.equal(github.doing("browser_open", { url: "https://a.com/x?key=abc" }), "reads a page on a.com");
   const quiet = await github.live(async () => { throw new Error("no"); }, "o/r", 7, { model: "tiny", log() {} });

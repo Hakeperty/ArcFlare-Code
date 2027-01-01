@@ -67,10 +67,13 @@ test("merge: files for releases, licences, rules and sign-in, deleted files and 
   for (const f of ["package.json", "a/package-lock.json", "android/app/build.gradle", "LICENSE", "lib/licenses.ts", "THIRD_PARTY_NOTICE", "rules/x.md", "signing/k",
     "lib/auth.js", "lib/oauth/x.js", "app/login/page.tsx", "lib/mcp-auth.js", "AGENTS.md", "Cargo.toml", "lib/tokens.js",
     "lib/github-merge.js", "lib/update.js", "lib/sandbox/bubble.js", "scripts/postinstall.js", "site/install.sh"]) assert.match(unfit([file(f)], null, false) || "", /only you/, f);
-  for (const f of ["lib/posts.ts", "lib/author.js", "test/a.test.js", "README.md"]) assert.equal(unfit([file(f)], null, false), null, f);
+  for (const f of ["lib/posts.ts", "lib/author.js", "README.md"]) assert.equal(unfit([file(f)], null, false), null, f);
   assert.match(unfit([file("a.js", { status: "removed" })], null, false), /removed/);
   assert.match(unfit([file("a.js", { status: "renamed" })], null, false), /renamed/);
-  assert.match(unfit([file("test/a.js", { deletions: 1 })], null, false), /out of the test/);
+  assert.match(unfit([file("test/a.js", { deletions: 1 })], ["test/"], false), /out of the test/);
+  assert.match(unfit([file("test/a.js")], null, false), /changes the test/);   // a `return` on top of a test takes no line out
+  assert.equal(unfit([file("test/a.js")], ["test/"], false), null);
+  assert.equal(unfit([file("test/new.js", { status: "added" })], null, false), null);
 });
 
 test("merge: an issue can name the only files, and a task that comes back or could reach a website must", () => {

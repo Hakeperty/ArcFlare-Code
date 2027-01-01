@@ -879,10 +879,10 @@ arcflare github qwen --repo you/project --reviewer your-bot --work --merge
 ```
 
 With `--merge`, a pull request that the model made is merged without you when GitHub's checks pass. So it is as safe as your
-checks are: start with a project that has good tests. It stays open, with a comment that says why, when
+checks are. Any one that passes is enough, when none fails: start with a project that has good tests. It stays open, with a comment that says why, when
 
 - a check failed, none ran, or there are conflicts;
-- it deletes or renames a file, or takes lines out of a test;
+- it deletes or renames a file, takes lines out of a test, or changes a test that an `Only:` line does not name;
 - it changes `package.json` (so a release stays yours), lock and build files, `AGENTS.md`, `CLAUDE.md`, `rules/`, `scripts/`, or a file whose name has to do
   with licences, secrets, signing in, installing or updating;
 - the issue has a line such as `Only: lib/posts.ts, docs/` and it changes something else. An `/arc every` issue needs that line,
