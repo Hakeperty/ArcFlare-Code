@@ -135,8 +135,9 @@ class Speech:
         v.silero_vad.max_speech_duration = 30
         v.sample_rate = MIC
         self.vad = so.VoiceActivityDetector(v, buffer_size_in_seconds=60)
-        with wave.open(q + "test_wavs/bria.wav") as w:     # the voice to speak with: ten seconds of it are enough
-            a = np.frombuffer(w.readframes(w.getframerate() * 10), np.int16).reshape(-1, w.getnchannels())[:, 0]
+        with wave.open(q + "test_wavs/bria.wav") as w:     # the voice to speak with: one second of it. With ten, the first word of 29 in 132 lines came out wrong, with one of 3
+            w.setpos(w.getframerate() * 6 // 100)
+            a = np.frombuffer(w.readframes(w.getframerate()), np.int16).reshape(-1, w.getnchannels())[:, 0]
             self.ref = so.GenerationConfig()
             self.ref.reference_audio, self.ref.reference_sample_rate, self.ref.num_steps = a.astype(np.float32) / 32768, w.getframerate(), 2
 
