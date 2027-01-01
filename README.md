@@ -1378,6 +1378,11 @@ lib/harness-update.js  arcflare harness update: plan and run each updater
 bin/arcflare-mcp.js  stdio entry point for the machine server
 ```
 
+## Help and contact
+
+Questions and help: [arcflare.owner@gmail.com](mailto:arcflare.owner@gmail.com). News: [Bluesky](https://bsky.app/profile/arc-flare.bsky.social). Bugs: `arcflare report` or
+[arcflare.net/report](https://arcflare.net/report). Security problems: see [SECURITY.md](SECURITY.md).
+
 ## Licence
 
 MIT
