@@ -17,8 +17,10 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.os.VibratorManager;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.Person;
@@ -124,17 +126,28 @@ public class LiveCallService extends Service {
             if (Build.VERSION.SDK_INT >= 28) tone.setLooping(true);
             tone.play();
         }
-        Vibrator v = getSystemService(Vibrator.class);
+        Vibrator v = vibrator();
         // As a ringtone, so that Android keeps to the phone's own silent and Do Not Disturb settings.
-        if (v != null) v.vibrate(VibrationEffect.createWaveform(new long[] { 0, 1000, 1000 }, 0),
-            new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build());
+        if (v != null && v.hasVibrator()) {
+            VibrationEffect e = VibrationEffect.createWaveform(new long[] { 0, 1000, 1000 }, 0);
+            if (Build.VERSION.SDK_INT >= 33) v.vibrate(e, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_RINGTONE));
+            else v.vibrate(e, new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build());
+        }
         main.postDelayed(giveUp, RING_MS);
+    }
+
+    private Vibrator vibrator() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            VibratorManager vm = getSystemService(VibratorManager.class);
+            return vm != null ? vm.getDefaultVibrator() : null;
+        }
+        return getSystemService(Vibrator.class);
     }
 
     private void hush() {
         main.removeCallbacks(giveUp);
         if (tone != null) { tone.stop(); tone = null; }
-        Vibrator v = getSystemService(Vibrator.class);
+        Vibrator v = vibrator();
         if (v != null) v.cancel();
     }
 

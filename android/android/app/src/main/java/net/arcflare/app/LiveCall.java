@@ -15,6 +15,10 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.os.VibrationAttributes;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -159,7 +163,13 @@ final class LiveCall implements CallLine.Listener {
                 JSONObject o = new JSONObject(new String(data, StandardCharsets.UTF_8));
                 if ("end".equals(o.optString("t"))) finish(o.optString("why"));
                 else if ("up".equals(o.optString("t"))) {
-                    if (dialing) { dialing = false; answeredAt = SystemClock.elapsedRealtime(); tell(); }
+                    if (dialing) {
+                        dialing = false;
+                        answeredAt = SystemClock.elapsedRealtime();
+                        pulse(ctx, 25, 160);
+                        beep(ToneGenerator.TONE_PROP_BEEP, 80, 35);
+                        tell();
+                    }
                 } else if (!video && ("video".equals(o.optString("t")) || o.optBoolean("video"))) { video = true; tell(); }
             } catch (JSONException e) { /* a newer computer may say things this app does not know */ }
         }
@@ -197,6 +207,8 @@ final class LiveCall implements CallLine.Listener {
             state = TALKING;
             answeredAt = SystemClock.elapsedRealtime();
         }
+        pulse(ctx, 25, 160);
+        beep(ToneGenerator.TONE_PROP_BEEP, 80, 35);
         later("answer", () -> { });
         tell();
     }
@@ -204,20 +216,82 @@ final class LiveCall implements CallLine.Listener {
     void hangUp() {
         if (state == ENDED) return;
         boolean ringing = state == RINGING;
-        later(ringing ? "decline" : "end", () -> finish(ringing ? DECLINED : "you hung up"));
+        finish(ringing ? DECLINED : "you hung up", ringing ? "decline" : "end");
     }
 
     void finish(String reason) {
+        finish(reason, null);
+    }
+
+    private void finish(String reason, String sendType) {
+        CallLine l;
+        boolean wasAnswered;
         synchronized (this) {
             if (state == ENDED) return;
+            wasAnswered = answeredAt != 0;
             why = reason; // before the state: the screen reads both
             endedAt = SystemClock.elapsedRealtime();
             state = ENDED;
+            l = line;
+            line = null;
         }
-        CallLine l = line;
-        if (l != null) l.close();
+        if (l != null) {
+            if (sendType != null) {
+                new Thread(() -> {
+                    try { l.send('j', say(sendType)); } catch (IOException e) { /* the call is already over locally */ }
+                    finally { l.close(); }
+                }, "arcflare-call-end").start();
+            } else {
+                l.close();
+            }
+        }
         current = null;
+        endFeedback(reason, wasAnswered);
         tell();
+    }
+
+    private void endFeedback(String reason, boolean wasAnswered) {
+        if (DECLINED.equals(reason)) {
+            pulse(ctx, 35, 180);
+        } else if (wasAnswered) {
+            pulse(ctx, 40, 200);
+            beep("you hung up".equals(reason) ? ToneGenerator.TONE_PROP_BEEP2 : ToneGenerator.TONE_SUP_PIP, 180, 45);
+        } else if (dialed && !"you hung up".equals(reason)) {
+            pulse(ctx, 60, 220);
+            beep(ToneGenerator.TONE_SUP_BUSY, 350, 45);
+        } else if ("you hung up".equals(reason)) {
+            pulse(ctx, 35, 180);
+        }
+    }
+
+    private static void pulse(Context ctx, long ms, int amp) {
+        try {
+            Vibrator v = null;
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager vm = ctx.getSystemService(VibratorManager.class);
+                if (vm != null) v = vm.getDefaultVibrator();
+            } else {
+                v = ctx.getSystemService(Vibrator.class);
+            }
+            if (v == null || !v.hasVibrator()) return;
+            VibrationEffect e = VibrationEffect.createOneShot(ms, amp);
+            if (Build.VERSION.SDK_INT >= 33) v.vibrate(e, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH));
+            else v.vibrate(e, new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).build());
+        } catch (RuntimeException ignored) { /* no vibrator or policy refused */ }
+    }
+
+    private static void beep(int tone, int ms, int vol) {
+        Thread t = new Thread(() -> {
+            ToneGenerator tg = null;
+            try {
+                tg = new ToneGenerator(AudioManager.STREAM_VOICE_CALL, vol);
+                tg.startTone(tone, ms);
+                Thread.sleep(ms + 80);
+            } catch (InterruptedException | RuntimeException ignored) { /* no audio device */ }
+            finally { if (tg != null) tg.release(); }
+        }, "arcflare-call-tone");
+        t.setDaemon(true);
+        t.start();
     }
 
     void setSpeaker(boolean on) {

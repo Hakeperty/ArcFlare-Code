@@ -18,6 +18,7 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
@@ -96,12 +97,12 @@ public class CallActivity extends Activity {
         box.addView(row(no, yes));
         setContentView(box);
 
-        yes.setOnClickListener((v) -> answer());
-        no.setOnClickListener((v) -> call.hangUp());
-        mute.setOnClickListener((v) -> { call.muted = !call.muted; show(); });
-        speaker.setOnClickListener((v) -> { call.setSpeaker(!call.speaker); show(); });
-        video.setOnClickListener((v) -> { if (camera == null) askCamera(); else cameraOff(); });
-        flip.setOnClickListener((v) -> { if (camera != null) camera.flip(); });
+        yes.setOnClickListener((v) -> { tap(v, false); answer(); });
+        no.setOnClickListener((v) -> { tap(v, true); call.hangUp(); });
+        mute.setOnClickListener((v) -> { tap(v, false); call.muted = !call.muted; show(); });
+        speaker.setOnClickListener((v) -> { tap(v, false); call.setSpeaker(!call.speaker); show(); });
+        video.setOnClickListener((v) -> { tap(v, false); if (camera == null) askCamera(); else cameraOff(); });
+        flip.setOnClickListener((v) -> { tap(v, false); if (camera != null) camera.flip(); });
         // Held to the ear, the screen goes off, so that a cheek presses nothing.
         PowerManager pm = getSystemService(PowerManager.class);
         if (pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) near = pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "arcflare:call");
@@ -121,6 +122,10 @@ public class CallActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         answerNow = call != null && LiveCallService.ANSWER.equals(intent.getAction());
+    }
+
+    private static void tap(View v, boolean end) {
+        v.performHapticFeedback(end ? (Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.REJECT : HapticFeedbackConstants.LONG_PRESS) : HapticFeedbackConstants.VIRTUAL_KEY);
     }
 
     private void answer() {
