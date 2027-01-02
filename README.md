@@ -869,6 +869,10 @@ repository in the [sandbox](#the-sandbox), so this needs Docker, or bubblewrap o
 It never changes a branch that exists, and it only merges with [`--merge`](#let-it-merge). On an issue it starts from the main branch, and on a pull
 request from that one's branch, for work that somebody left half done.
 
+Before it sends the work, the same model reviews it in a new conversation. That one sees the task and the change, not how the change was made, and it can run
+the tests and open files. What it finds goes back to be corrected, at most twice. The pull request says what each review found. If the last one still finds something, it stays a draft, also with `--merge`.
+A model misses part of its own mistakes, so read the result or have good checks. The review takes extra time, and it counts in the hour that a task may take.
+
 While it works, one comment on the issue or pull request shows how long it has been busy, how many steps it took and the last one,
 updated every 30 seconds. So you can follow it from your phone. It names files, programs and sites, never a whole command or the model's text.
 
@@ -921,7 +925,8 @@ checks are, and you should start with a project that has good tests. One passed 
 - the issue has a line such as `Only: lib/posts.ts, docs/` and it changes something else. An `/arc every` issue needs that line,
   and so does every issue when you use `--allow`.
 
-It stays a draft when somebody else wrote the issue, when the task is on a pull request, or when the model stopped early or something was left out.
+It stays a draft when somebody else wrote the issue, when the task is on a pull request, when the model stopped early or something was left out, or when its own review still
+finds something or did not finish.
 Comments by others are not given to the model. It does not read which checks your branch protection asks for; GitHub refuses the merge when one is missing. To stop a merge, close the pull request, push to it or make it a draft. Ctrl-C stops them all: what
 was open then is left to you, also after a new start. `is:pr is:merged head:arc/` in GitHub's search lists what was merged.
 
