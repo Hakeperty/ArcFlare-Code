@@ -871,7 +871,8 @@ request from that one's branch, for work that somebody left half done.
 
 Before it sends the work, the same model reviews it in a new conversation. That one sees the task and the change, not how the change was made, and it can run
 the tests and open files. What it finds goes back to be corrected, at most twice. The pull request says what each review found. If the last one still finds something, it stays a draft, also with `--merge`.
-A model misses part of its own mistakes, so read the result or have good checks. The review takes extra time, and it counts in the hour that a task may take.
+A model misses part of its own mistakes, so read the result or have good checks, or let a second model review: start one on another port,
+for example with `llama-server`, and add `--checker 8092`. When that one does not answer, the first model reviews. The review takes extra time, and it counts in the hour that a task may take.
 
 While it works, one comment on the issue or pull request shows how long it has been busy, how many steps it took and the last one,
 updated every 30 seconds. So you can follow it from your phone. It names files, programs and sites, never a whole command or the model's text.

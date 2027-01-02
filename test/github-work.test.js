@@ -215,15 +215,15 @@ test("github work: a review in a new conversation sends the work back, twice at 
   fs.mkdirSync(path.join(home, "repo"));
   fs.writeFileSync(path.join(home, "repo", "a.txt"), "old\n");
   const tarball = execFileSync("tar", ["czf", "-", "-C", home, "repo"]);
-  const job = async (reviews, { changes = true, steer = { said: [] } } = {}) => {
-    const got = { worker: [], reviewer: [], logs: [] };
+  const job = async (reviews, { changes = true, steer = { said: [] }, check } = {}) => {
+    const got = { worker: [], reviewer: [], logs: [], models: [] };
     let dir;
     const sandbox = {
       Policy: class {}, makeTools: (o) => o,
       open: async ({ work }) => { dir = work; return { tools: [], close() {}, call: async (_, { command }) => execFileSync("bash", ["-c", `{ ${command}\n} 2>&1 || true`], { cwd: dir, encoding: "utf8" }) }; },
     };
     class Agent {
-      constructor(o) { this.by = o.systemPrompt === gw.REVIEWER ? "reviewer" : "worker"; this.fresh = true; }
+      constructor(o) { this.by = o.systemPrompt === gw.REVIEWER ? "reviewer" : "worker"; this.fresh = true; got.models.push(`${this.by} ${o.model}`); }
       abort() {}
       async send(text) {
         got[this.by].push(text);
@@ -240,7 +240,7 @@ test("github work: a review in a new conversation sends the work back, twice at 
         return { ok: true, content: said };
       }
     }
-    const r = await gw.work({ ready: { sites: [] }, load: async () => ({ port: 1, id: "m", ctx: 9000 }), tarball, build: async () => "make it new", log: (x) => got.logs.push(x), sandbox, Agent, steer });
+    const r = await gw.work({ ready: { sites: [] }, load: async () => ({ port: 1, id: "m", ctx: 9000 }), tarball, build: async () => "make it new", log: (x) => got.logs.push(x), sandbox, Agent, steer, check });
     return { ...got, ...r, files: r.files.map((f) => [f.path, f.content.toString()]) };
   };
   const two = await job(["1. a.txt: the licence is wrong\n\n**VERDICT: WRONG**", "VERDICT: GOOD"]);
@@ -249,16 +249,22 @@ test("github work: a review in a new conversation sends the work back, twice at 
   assert.match(two.worker[1], /the licence is wrong/);
   assert.match(two.reviewer[1], /the licence is wrong[^]*my reasons 2/);
   assert.deepEqual([two.files, two.left, two.notes], [[["a.txt", "old\nversion 1\nversion 2\n"]], [], []]);
-  assert.match(two.text, /^my reasons 2[^]*1\. Found:[^]*the licence is wrong[^]*2\. Found nothing wrong\.$/);
+  assert.match(two.text, /^my reasons 2[^]*1\. The same model: found this:[^]*the licence is wrong[^]*2\. The same model: found nothing wrong\.$/);
   const never = await job(["1. bad\nVERDICT: WRONG", "1. bad\nVERDICT: WRONG", "1. still bad\nVERDICT: WRONG"]);
   assert.equal(never.worker.length, 3);
   assert.match(never.notes.join(), /after 2 corrections/);
-  assert.match(never.text, /3\. Found:[^]*still bad$/);
+  assert.match(never.text, /3\. The same model: found this:[^]*still bad$/);
   assert.match((await job(["I like it."])).notes.join(), /did not finish/, "no verdict is not a good one");
   assert.match((await job([(steer) => { steer.stopped = true; return { ok: false, aborted: true }; }])).notes.join(), /you stopped it/);
   const more = await job([(steer) => { steer.said.push("in green"); return { ok: true, content: "VERDICT: GOOD" }; }, "VERDICT: GOOD"]);
   assert.deepEqual([more.reviewer.length, more.notes], [2, []]);
   assert.match(more.worker[1], /says to you now[^]*in green/);
+  const check = async () => ({ port: 2, id: "small", ctx: 3000 });
+  const second = await job(["1. bad\nVERDICT: WRONG", "VERDICT: GOOD"], { check });
+  assert.deepEqual(second.models, ["worker m", "reviewer small", "reviewer small"]);
+  assert.match(second.text, /1\. small: found this:[^]*2\. small: found nothing wrong/);
+  assert.deepEqual((await job([() => ({ ok: false, error: "gone" }), "VERDICT: GOOD"], { check })).models, ["worker m", "reviewer small", "reviewer m"], "without an answer of the second model, the first one reviews");
+  assert.deepEqual((await job(["VERDICT: GOOD"], { check: async () => { throw new Error("not there"); } })).models, ["worker m", "reviewer m"]);
   assert.equal((await job([], { changes: false })).reviewer.length, 0, "nothing to review");
   assert.deepEqual(["VERDICT: GOOD", "1. x\nVERDICT: WRONG.", "VERDICT: WRONG", "VERDICT: GOOD\nbut look at this", ""].map(gw.findings), ["", "1. x", "It is wrong, but the review does not say what.", null, null]);
 });

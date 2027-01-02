@@ -3045,6 +3045,10 @@ async function main() {
       const mAt = argv.indexOf("--merge");
       const merges = mAt > 0 && !!argv.splice(mAt, 1);
       if (merges && !works) die("--merge is for --work: it merges what the model made, when GitHub's checks pass");
+      const cAt = argv.indexOf("--checker");
+      const checker = cAt > 0 ? Number(argv.splice(cAt, 2)[1]) : 0;
+      if (cAt > 0 && !(Number.isInteger(checker) && checker > 0 && checker < 65536)) die("--checker needs the port on this computer where a second model answers");
+      if (checker && !works) die("--checker is for --work: a second model that reviews each change before it is sent");
       const rAt = argv.indexOf("--reviewer");
       const name = rAt > 0 ? argv.splice(rAt, 2)[1] || "" : null;
       if (name !== null && !/^[a-z\d][a-z\d-]*$/i.test(name)) die("--reviewer needs the name of a GitHub account");
@@ -3081,6 +3085,11 @@ async function main() {
             const { port, id, ctx } = await loadQuietly(cfg, sel.model, log);
             return { port, id, ctx: ctx || await engine.servedContext(port, id) || 4096, sampling: (models.loadMeta(sel.model) || {}).sampling || {} };
           },
+          check: checker ? async () => {
+            const [id] = await engine.listServed(checker);
+            if (!id) throw new Error(`no model answers on port ${checker}`);
+            return { port: checker, id, ctx: await engine.servedContext(checker, id) || 8192, sampling: { temperature: 0.3 } };
+          } : null,
         }) : null,
         ask: async ({ system, build }) => {
           const { port, id, ctx } = await loadQuietly(cfg, sel.model, log);
