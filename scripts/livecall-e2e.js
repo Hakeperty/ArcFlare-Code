@@ -18,6 +18,8 @@ const MAKE = `
 import sys, types, numpy as np
 sys.path.insert(0, sys.argv[1]); import livecall, json
 s = livecall.Speech(sys.argv[2], 4)
+with livecall.wave.open(sys.argv[2] + "/sherpa-onnx-pocket-tts-int8-2026-01-26/test_wavs/bria.wav") as w:      # the person: more of that voice, so not quite the one that answers
+    s.ref.reference_audio = np.frombuffer(w.readframes(w.getframerate() * 10), np.int16).reshape(-1, w.getnchannels())[:, 0].astype(np.float32) / 32768
 for i, line in enumerate(sys.argv[4:]):
     b = []; s.say(line, lambda p: b.append(p) or True)
     a = np.frombuffer(b"".join(b), np.int16).astype(np.float32); t = np.arange(0, len(a), 1.5)

@@ -145,13 +145,13 @@ class Speech:
         v.sample_rate = MIC
         self.vad = so.VoiceActivityDetector(v, buffer_size_in_seconds=60)
         with wave.open(q + "test_wavs/bria.wav") as w:     # the voice to speak with: one second of it. With ten, the first word of 29 in 132 lines came out wrong, with one of 3
-            w.setpos(w.getframerate() * 6 // 100)
+            w.setpos(w.getframerate() * 6 // 100)       # the piece that was tried
             a = np.frombuffer(w.readframes(w.getframerate()), np.int16).reshape(-1, w.getnchannels())[:, 0]
             self.ref = so.GenerationConfig()
             self.ref.reference_audio, self.ref.reference_sample_rate, self.ref.num_steps = a.astype(np.float32) / 32768, w.getframerate(), 2
 
     def hear(self, samples):
-        """What they said, and how the second recogniser heard it when that differs, or None."""
+        """What they said, and how the second recogniser heard it when that differs ("" for nothing), or None."""
         def by(asr):
             s = asr.create_stream()
             s.accept_waveform(MIC, samples)
@@ -162,11 +162,11 @@ class Speech:
         if t:
             t.start()
         text = re.sub(r"\bQN(?=\d|\b)", "Qwen", by(self.asr))      # how it writes Qwen, also with the name as a hint
-        if not re.search(r"\w", text):
-            return text, None       # the second one hears sentences in plain noise
         if t:
             t.join()
-        return text, other[0] if other[0] and plain(other[0]) != plain(text) else None
+        if not re.search(r"\w", text):
+            return text, None       # the second one hears sentences in plain noise
+        return text, other[0] if other[0] is not None and plain(other[0]) != plain(text) else None
 
     def say(self, text, out):
         """Calls out(pcm) for each piece while the line is still being made; out returns False to stop."""
@@ -411,7 +411,7 @@ class Call:
             return False
 
     def note(self, who, text, also=None):
-        self.talk.append({"who": who, "text": text, **({"also": also} if also else {})})
+        self.talk.append({"who": who, "text": text, **({} if also is None else {"also": also})})
         self.wire.send("t", self.talk[-1])
 
     def speak(self, turn, pieces):

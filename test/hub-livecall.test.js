@@ -255,11 +255,12 @@ from types import SimpleNamespace as N
 def ear(text): return N(create_stream=lambda: N(accept_waveform=lambda *a: None, result=N(text=text)), decode_stream=lambda s: None)
 def hear(a, b):
     s = livecall.Speech.__new__(livecall.Speech)
-    s.asr, s.asr2 = ear(a), b and ear(b)
+    s.asr, s.asr2 = ear(a), None if b is None else ear(b)
     return s.hear(None)
 assert hear("Ask QN4.", "Ask Quinn four.") == ("Ask Qwen4.", "Ask Quinn four.")
 assert hear("Yes, do it", "yes do it.") == ("Yes, do it", None), "the same words"
 assert hear("", "I think that is the way it is.") == ("", None), "the second one alone is not believed: it hears words in noise"
+assert hear("Yes.", "") == ("Yes.", ""), "a program that acts on a yes can tell that only one heard it"
 assert hear("Hello.", None) == ("Hello.", None), "set up before there were two"
 c = livecall.Call.__new__(livecall.Call)
 sent = []
